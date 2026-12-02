@@ -87,7 +87,7 @@ python scripts/backtest_truncation.py
 core/     纯逻辑：报童公式、售罄补齐、反事实、指标、登录
 pages/    五个页面
 scripts/  造数据、建库
-data/     schema.sql + csv + shop.db
+data/     schema.sql + csv + seed.db（只读种子；本地首次运行复制为 shop.db）
 ```
 
 `core/` 不依赖 Streamlit，可在命令行单独测试——这是“可测试”的证据。
