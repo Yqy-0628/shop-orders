@@ -45,13 +45,14 @@ last = api.label_plan()
 ver = int(st.session_state.get("label_ver", 0))
 
 
-def seed_all():
-    """新建工作单：只取昨天打过的款与数量，没打过就是空的，避免误打一大批。"""
+def seed_all(only_last=False):
+    """工作单＝全部商品；枚数沿用上次，没打过就是 0（0 表示这次不打）。"""
     wo = {}
     for r in rows:
         q = int(last.get(r["sku_id"], 0))
-        if q > 0:
-            wo[r["sku_id"]] = {"qty": q, "price": float(r["price"])}
+        if only_last and q <= 0:
+            continue
+        wo[r["sku_id"]] = {"qty": q, "price": float(r["price"])}
     return wo
 
 
@@ -103,6 +104,8 @@ with st.expander("从文件导入清单", expanded=False):
                 st.error("表头至少要有「商品」和「枚数」两列")
             else:
                 name2id = {r["name"]: r for r in rows}
+                full = {r["sku_id"]: {"qty": 0, "price": float(r["price"])}
+                        for r in rows}
                 added, miss = 0, []
                 for r in body:
                     key = (r[guess["sku"]] or "").strip()
@@ -126,14 +129,14 @@ with st.expander("从文件导入清单", expanded=False):
                                 p = float(raw_p.replace("¥", "").replace("￥", ""))
                             except ValueError:
                                 pass
-                    wo[src["sku_id"]] = {"qty": n, "price": p}
+                    full[src["sku_id"]] = {"qty": n, "price": p}
                     added += 1
                 if miss:
                     st.warning("没在档案里找到：" + "、".join(miss[:8]))
                 if added:
-                    st.session_state["label_wo"] = wo
+                    st.session_state["label_wo"] = full
                     st.session_state["label_ver"] = ver + 1
-                    st.success(f"已加入 {added} 款")
+                    st.success(f"清单已导入：{added} 款有枚数，其余保留在表里等 0 枚")
                     st.rerun()
 
 # ---------------------------------------------------------------- 工作单
@@ -142,16 +145,38 @@ if not wo:
     st.stop()
 
 st.subheader("本次要打的款")
-b1, b2, b3 = st.columns([1, 1, 3])
-if b1.button("沿用上次数量", width="stretch"):
+st.caption("全部商品都在这儿；枚数填 0 就是这次不打，不用删。"
+           "删掉的可以撤销，档案本身不会被删。")
+b1, b2, b3, b4 = st.columns(4)
+if b1.button("重置为全部商品", width="stretch"):
     st.session_state["label_wo"] = seed_all()
     st.session_state["label_ver"] = ver + 1
     st.rerun()
-if b2.button("全部清零", width="stretch"):
+if b2.button("沿用上次数量", width="stretch"):
+    st.session_state["label_wo"] = seed_all(only_last=True)
+    st.session_state["label_ver"] = ver + 1
+    st.rerun()
+if b3.button("每款 1 枚", width="stretch"):
+    st.session_state["label_wo"] = {k: {"qty": 1, "price": v["price"]}
+                                    for k, v in wo.items()}
+    st.session_state["label_ver"] = ver + 1
+    st.rerun()
+if b4.button("全部清零", width="stretch"):
     st.session_state["label_wo"] = {k: {"qty": 0, "price": v["price"]}
                                     for k, v in wo.items()}
     st.session_state["label_ver"] = ver + 1
     st.rerun()
+
+undo = st.session_state.get("label_undo") or []
+if undo:
+    if st.button(f"撤销删除（放回 {len(undo)} 款）", type="secondary"):
+        for k, v in undo:
+            if k in by_id:
+                wo[k] = v
+        st.session_state["label_wo"] = wo
+        st.session_state["label_undo"] = []
+        st.session_state["label_ver"] = ver + 1
+        st.rerun()
 
 frame = pd.DataFrame([{
     "商品": by_id[k]["name"],
@@ -183,6 +208,7 @@ edited = st.data_editor(
 
 gone = [r["_id"] for _, r in edited.iterrows() if bool(r["删除"])]
 if gone:
+    st.session_state["label_undo"] = [(k, dict(wo[k])) for k in gone if k in wo]
     for k in gone:
         wo.pop(k, None)
     st.session_state["label_wo"] = wo

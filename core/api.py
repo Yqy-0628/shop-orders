@@ -480,6 +480,7 @@ def checkout(cart: list, hour: int | None = None, day: str | None = None) -> dic
     wd = datetime.strptime(day, "%Y-%m-%d").weekday()
     amount = 0.0
     items = 0
+    ids = []
     for line in cart:
         sku_id, qty = line[0], int(line[1])
         deal = float(line[2]) if len(line) > 2 and line[2] is not None else None
@@ -489,15 +490,28 @@ def checkout(cart: list, hour: int | None = None, day: str | None = None) -> dic
         if row is None:
             raise KeyError(f"没有这个商品: {sku_id}")
         unit = deal if deal is not None else float(row["price"])
-        conn.execute(
+        cur = conn.execute(
             "INSERT INTO sales (sku_id, day, hour, weekday, qty, unit_price) "
             "VALUES (?,?,?,?,?,?)",
             (sku_id, day, h, wd, qty, unit))
+        ids.append(int(cur.lastrowid))
         amount += qty * unit
         items += qty
     conn.commit()
     return {"ok": True, "day": day, "items": items, "amount": amount,
-            "hour": h, "lines": len(cart)}
+            "hour": h, "lines": len(cart), "ids": ids}
+
+
+def void_sale(ids: list[int], reason: str = "") -> dict:
+    """作废一单：把刚写进去的那几行销售删掉（只允许删本单自己的 id）。"""
+    ids = [int(i) for i in ids or []]
+    if not ids:
+        return {"ok": False, "removed": 0}
+    conn = connect()
+    holes = ",".join("?" * len(ids))
+    n = conn.execute(f"DELETE FROM sales WHERE id IN ({holes})", ids).rowcount
+    conn.commit()
+    return {"ok": True, "removed": int(n or 0)}
 
 
 # ---------------------------------------------------------------- 商品档案维护

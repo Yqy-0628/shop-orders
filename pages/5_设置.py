@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import streamlit as st
+import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -24,54 +25,68 @@ rows = api.sku_rows(user["role"])
 
 # ---------------------------------------------------------------- 商品清单
 def list_block():
-    view = [{"编号": r["sku_id"], "品名": r["name"], "品类": r["category"],
+    st.caption("直接在表格里改：规格、来源、供货商、进价、售价、临期价、保质期。"
+               "改完点下面「保存改动」。")
+    view = []
+    for r in rows:
+        v = {"编号": r["sku_id"], "品名": r["name"], "品类": r["category"],
              "规格": r["spec"] or "", "来源": SRC_CN.get(r["source"], r["source"]),
-             "供货商": r.get("supplier") or "", "售价": float(r["price"])}
-            for r in rows]
-    if owner:
-        for v, r in zip(view, rows):
-            v["进价"] = float(r["cost"])
-            v["临期价"] = float(r["salvage"])
-            v["保质期(天)"] = int(r["shelf_life_days"])
-    st.dataframe(view, width="stretch", hide_index=True, height=360)
+             "供货商": r.get("supplier") or ""}
+        if owner:
+            v.update({"进价": float(r["cost"]), "售价": float(r["price"]),
+                      "临期价": float(r["salvage"]),
+                      "保质期(天)": int(r["shelf_life_days"])})
+        else:
+            v["售价"] = float(r["price"])
+        view.append(v)
     if not owner:
+        st.dataframe(view, width="stretch", hide_index=True, height=420)
         st.info("进价与毛利对店员不可见。")
         return
 
-    st.markdown("**改一款**")
-    st.caption("临期价＝卖不掉时每件的处理价，丢弃填 0")
-    kw = st.text_input("查找", placeholder="编号或名称，如 烘焙04 / 蛋挞",
-                       label_visibility="collapsed")
-    pairs = [(f"{r['sku_id']}　{r['name']}" + (f"（{r['spec']}）" if r["spec"] else ""), r)
-             for r in rows]
-    if kw.strip():
-        k = kw.strip().lower()
-        pairs = [(s, r) for s, r in pairs
-                 if k in r["sku_id"].lower() or k in r["name"].lower()]
-    if not pairs:
-        st.info("没有匹配的商品。")
-        return
-    pick = st.selectbox("商品", [s for s, _ in pairs])
-    cur = dict(next(r for s, r in pairs if s == pick))
-    with st.form("edit_sku"):
-        c1, c2, c3 = st.columns(3)
-        source = c1.selectbox("来源", ["自制", "外购"],
-                              index=0 if cur["source"] == "自制" else 1)
-        spec = c2.text_input("规格/口味", value=cur["spec"] or "")
-        shelf = c3.number_input("保质期（天）", 1, 7, int(cur["shelf_life_days"]))
-        c4, c5, c6 = st.columns(3)
-        cost = c4.number_input("进价", 0.01, 999.0, float(cur["cost"]), 0.01, format="%.2f")
-        price = c5.number_input("售价", 0.01, 999.0, float(cur["price"]), 0.01, format="%.2f")
-        salv = c6.number_input("临期价", 0.0, 999.0, float(cur["salvage"]), 0.01, format="%.2f")
-        supplier = st.text_input("供货商（外购填，自制留空）",
-                                 value=cur.get("supplier") or "")
-        if st.form_submit_button("保存", type="primary"):
+    edited = st.data_editor(
+        view, hide_index=True, width="stretch", height=430, key="sku_editor",
+        column_config={
+            "编号": st.column_config.TextColumn(disabled=True, width="small"),
+            "品名": st.column_config.TextColumn(disabled=True, width="medium"),
+            "品类": st.column_config.TextColumn(disabled=True, width="small"),
+            "规格": st.column_config.TextColumn(width="small"),
+            "来源": st.column_config.SelectboxColumn(options=["自制", "外购"], width="small"),
+            "供货商": st.column_config.TextColumn(width="small"),
+            "进价": st.column_config.NumberColumn(min_value=0.0, max_value=999.0,
+                                                 step=0.01, format="%.2f", width="small"),
+            "售价": st.column_config.NumberColumn(min_value=0.01, max_value=999.0,
+                                                 step=0.01, format="%.2f", width="small"),
+            "临期价": st.column_config.NumberColumn(min_value=0.0, max_value=999.0,
+                                                   step=0.01, format="%.2f", width="small"),
+            "保质期(天)": st.column_config.NumberColumn(min_value=1, max_value=7,
+                                                      step=1, width="small"),
+        },
+    )
+    if st.button("保存改动", type="primary"):
+        changed = 0
+        edited = pd.DataFrame(edited)
+        for _, r in edited.iterrows():
+            cur = next(x for x in rows if x["sku_id"] == r["编号"])
+            new = (float(r["进价"]), float(r["售价"]), float(r["临期价"]),
+                   int(r["保质期(天)"]))
+            old = (float(cur["cost"]), float(cur["price"]), float(cur["salvage"]),
+                   int(cur["shelf_life_days"]))
             try:
-                api.update_sku(cur["sku_id"], cost, price, salv, int(shelf))
-                api.set_sku_meta(cur["sku_id"], SRC_DB[source], spec, supplier)
-                st.success(f"{cur['name']} 已保存，收银价与临界比即时生效")
+                if new != old:
+                    api.update_sku(cur["sku_id"], *new)
+                    changed += 1
+                src = SRC_DB[r["来源"]]
+                spec = str(r["规格"] or "")
+                sup = str(r["供货商"] or "")
+                if (src, spec, sup) != (cur["source"], cur["spec"] or "", cur.get("supplier") or ""):
+                    api.set_sku_meta(cur["sku_id"], src, spec, sup)
+                    changed += 1
             except ValueError as e:
-                st.error(f"未保存：{e}")
+                st.error(f"{cur['name']} 未保存：{e}")
+                return
+        st.success(f"已保存 {changed} 处改动，收银价与临界比即时生效"
+                   if changed else "没有改动")
 
 
 # ---------------------------------------------------------------- 新增单品
