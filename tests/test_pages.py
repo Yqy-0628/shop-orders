@@ -11,8 +11,7 @@ from pathlib import Path
 os.environ.setdefault("SHOP_DB_MODE", "file")
 
 ROOT = Path(__file__).resolve().parent.parent
-PAGES = ["1_今日", "2_订货", "4_复盘", "5_设置",
-         "6_看板", "7_收银", "8_标签", "9_导入"]
+PAGES = ["1_今日", "2_收银", "3_标签", "4_经营数据", "5_设置"]
 
 
 class TestPages(unittest.TestCase):

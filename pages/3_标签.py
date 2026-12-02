@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""标签打印：按分类选款、填当日数量、生成 PDF。数量默认沿用上次打印。"""
+"""标签打印：按品类选款、核对标签上的全部信息、填当日数量、出 PDF。"""
 import datetime
 import json
 import sys
@@ -19,7 +19,7 @@ user = ui.guard()
 st.title("打印标签")
 
 if not labels.FONT_OK:
-    st.warning("当前环境缺少中文字体，标签中的中文会显示为方块。请在本地运行，"
+    st.warning("当前环境缺少中文字体，中文会显示成方块。请在本机运行，"
                "或执行 python scripts/make_labels.py 生成 PDF。")
 
 
@@ -32,24 +32,24 @@ def render(items_json: str, paper_name: str):
 
 rows = api.sku_rows(user["role"])
 if not rows:
-    st.info("商品档案为空。")
+    st.info("商品清单为空，先去设置页建档。")
     st.stop()
 
 cats = sorted({r["category"] for r in rows})
-c0, c1, c2 = st.columns([2, 2, 2])
-sel = c0.multiselect("分类", cats, default=cats)
+c0, c1, c2 = st.columns([2, 1.4, 2])
+sel = c0.multiselect("品类", cats, default=cats)
 made = c1.date_input("生产日期", value=datetime.date.today())
 paper_name = c2.selectbox("纸张", list(labels.PAPERS.keys()),
                           index=list(labels.PAPERS).index(labels.DEFAULT_PAPER))
 cfg = labels.paper(paper_name)
 per = cfg["cols"] * cfg["rows"]
 st.caption(f"每枚 {cfg['cell_w']}×{cfg['cell_h']} 毫米，一页 {cfg['cols']}×{cfg['rows']}"
-           f"＝{per} 枚。换纸只改这里，版式比例自动跟着缩放。")
+           f"＝{per} 枚")
 
 last = api.label_plan()
 base = [r for r in rows if r["category"] in sel]
 if not base:
-    st.info("该分类下没有商品。")
+    st.info("该品类下没有商品。")
     st.stop()
 
 ver = int(st.session_state.get("label_ver", 0))
@@ -62,6 +62,7 @@ if b2.button("全部清零", width="stretch"):
     st.session_state["label_mode"] = "zero"
     st.session_state["label_ver"] = ver + 1
 
+
 def seed(r):
     prev = int(last.get(r["sku_id"], 0))
     if mode == "zero":
@@ -71,20 +72,27 @@ def seed(r):
 
 frame = pd.DataFrame([{
     "商品": r["name"],
-    "分类": r["category"],
+    "品类": r["category"],
     "规格": r["spec"] or "",
+    "售价": float(r["price"]),
+    "条码": r["barcode"] or "",
+    "保质期": int(r["shelf_life_days"]),
+    "到期日": (made + datetime.timedelta(days=int(r["shelf_life_days"]))).isoformat(),
     "上次": int(last.get(r["sku_id"], 0)),
     "本次": seed(r),
     "_id": r["sku_id"],
 } for r in base])
 
-st.caption("「本次」默认等于上次打印量，只改今天要变动的那几款；改成 0 就不打这款")
 edited = st.data_editor(
     frame, hide_index=True, width="stretch",
     column_config={
         "商品": st.column_config.TextColumn(disabled=True, width="medium"),
-        "分类": st.column_config.TextColumn(disabled=True, width="small"),
+        "品类": st.column_config.TextColumn(disabled=True, width="small"),
         "规格": st.column_config.TextColumn(disabled=True, width="small"),
+        "售价": st.column_config.NumberColumn(disabled=True, format="%.2f", width="small"),
+        "条码": st.column_config.TextColumn(disabled=True, width="small"),
+        "保质期": st.column_config.NumberColumn(disabled=True, width="small"),
+        "到期日": st.column_config.TextColumn(disabled=True, width="small"),
         "上次": st.column_config.NumberColumn(disabled=True, width="small"),
         "本次": st.column_config.NumberColumn(min_value=0, max_value=200, step=1, width="small"),
         "_id": None,

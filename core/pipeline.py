@@ -12,9 +12,9 @@ import numpy as np
 import pandas as pd
 
 from . import connect
+from .hours import OPEN_H, CLOSE_H
 from .order import costs, q_star, service_level
 
-OPEN_H, CLOSE_H = 9, 21
 HORIZON = CLOSE_H - OPEN_H
 TREND_WIN = 14
 

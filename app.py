@@ -19,5 +19,5 @@ try:
     st.switch_page("pages/1_今日.py")
 except Exception:
     st.page_link("pages/1_今日.py", label="进入今日", icon="☀️")
-    st.page_link("pages/2_订货.py", label="去订货", icon="📦")
-    st.page_link("pages/4_复盘.py", label="看复盘", icon="🔁")
+    st.page_link("pages/2_收银.py", label="去收银", icon="🧾")
+    st.page_link("pages/4_经营数据.py", label="看经营数据", icon="📊")

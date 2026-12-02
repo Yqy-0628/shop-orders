@@ -3,7 +3,7 @@
 
 真实需求 = 实际销量 + 缺货时长 × 同时段历史销量率
 """
-OPEN_H, CLOSE_H = 9, 21
+from .hours import OPEN_H, CLOSE_H
 
 
 def missing_hours(start_hour: int, end_hour: int = CLOSE_H) -> int:

@@ -14,8 +14,8 @@ import datetime as dt
 import pandas as pd
 
 from . import connect, pipeline
+from .hours import CLOSE_H
 
-CLOSE_H = 21
 RECENT = 28          # 「近一个月」的窗口
 HIGH_K = 1.20        # 预测高于近期均值 20% → 叫人
 LOW_K = 0.80

@@ -16,6 +16,7 @@ from datetime import date as _date, datetime, timedelta
 import json
 
 from . import connect, metrics, pipeline, review, rules, importer, auth, catalog
+from .hours import OPEN_H, CLOSE_H
 
 
 def _today(d=None) -> str:
@@ -202,7 +203,7 @@ def record_soldout(sku_id: str, hour: int, day: str | None = None) -> dict:
     conn.execute("DELETE FROM stockout_mark WHERE sku_id=? AND day=?", (sku_id, day))
     conn.execute(
         "INSERT INTO stockout_mark (sku_id, day, start_hour, end_hour) VALUES (?,?,?,?)",
-        (sku_id, day, int(hour), 21))
+        (sku_id, day, int(hour), CLOSE_H))
     conn.commit()
     return {"ok": True, "sku_id": sku_id, "day": day, "hour": hour}
 
@@ -219,7 +220,7 @@ def record_sale(sku_id: str, qty: int, hour: int | None = None,
     if row is None:
         raise KeyError(f"没有这个商品: {sku_id}")
 
-    h = max(9, min(21, int(hour or 15)))
+    h = max(OPEN_H, min(CLOSE_H - 1, int(hour or 15)))
     wd = datetime.strptime(day, "%Y-%m-%d").weekday()
     conn.execute(
         "INSERT INTO sales (sku_id, day, hour, weekday, qty, unit_price) "
@@ -412,25 +413,31 @@ def save_label_plan(plan: dict, day: str | None = None) -> dict:
 
 # ---------------------------------------------------------------- 收银结账
 def checkout(cart: list, hour: int | None = None, day: str | None = None) -> dict:
-    """一单结账。cart 是 [(sku_id, 件数), ...]，按档案价成交，一次写库。"""
+    """一单结账。cart 每项是 (sku_id, 件数) 或 (sku_id, 件数, 成交价)。
+
+    第三项用于临期处理：同一天同一款既可以按正价卖，也可以按处理价卖，
+    两笔在 sales.unit_price 上分开记，报表按成交价区分正价收入与处理收入。
+    """
     day = _today(day)
     conn = connect()
-    h = max(9, min(21, int(hour or datetime.now().hour)))
+    h = max(OPEN_H, min(CLOSE_H - 1, int(hour or datetime.now().hour)))
     wd = datetime.strptime(day, "%Y-%m-%d").weekday()
     amount = 0.0
     items = 0
-    for sku_id, qty in cart:
-        qty = int(qty)
+    for line in cart:
+        sku_id, qty = line[0], int(line[1])
+        deal = float(line[2]) if len(line) > 2 and line[2] is not None else None
         if qty <= 0:
             continue
         row = conn.execute("SELECT price, name FROM sku WHERE sku_id=?", (sku_id,)).fetchone()
         if row is None:
             raise KeyError(f"没有这个商品: {sku_id}")
+        unit = deal if deal is not None else float(row["price"])
         conn.execute(
             "INSERT INTO sales (sku_id, day, hour, weekday, qty, unit_price) "
             "VALUES (?,?,?,?,?,?)",
-            (sku_id, day, h, wd, qty, row["price"]))
-        amount += qty * float(row["price"])
+            (sku_id, day, h, wd, qty, unit))
+        amount += qty * unit
         items += qty
     conn.commit()
     return {"ok": True, "day": day, "items": items, "amount": amount,
@@ -671,3 +678,74 @@ def day_close(day: str | None = None) -> dict:
         if early:
             tips.append(f"{len(early)} 个品类 13 点前售罄（{early[0]['name']} 等），次日可适度增量")
     return {"summary": summary, "rows": rows, "tips": tips}
+
+
+# ---------------------------------------------------------------- 单品营收
+def revenue_by_sku(day_from: str, day_to: str) -> list[dict]:
+    """按单品算这段时间的钱：销量、正价收入、处理收入、报损、毛利。
+
+    「正价」与「处理」按成交单价区分：等于档案售价算正价，低于售价算处理。
+    """
+    conn = connect()
+    rows = []
+    for r in conn.execute(
+        """
+        SELECT s.sku_id, s.name, s.category, s.price, s.cost,
+               SUM(x.qty) AS sold,
+               SUM(CASE WHEN x.unit_price >= s.price - 0.001 THEN x.qty ELSE 0 END) AS full_qty,
+               SUM(CASE WHEN x.unit_price >= s.price - 0.001 THEN x.qty * x.unit_price ELSE 0 END) AS full_amt,
+               SUM(CASE WHEN x.unit_price < s.price - 0.001 THEN x.qty ELSE 0 END) AS deal_qty,
+               SUM(CASE WHEN x.unit_price < s.price - 0.001 THEN x.qty * x.unit_price ELSE 0 END) AS deal_amt,
+               SUM(x.qty * s.cost) AS cost_amt
+        FROM sales x JOIN sku s ON s.sku_id = x.sku_id
+        WHERE x.day BETWEEN ? AND ?
+        GROUP BY s.sku_id, s.name, s.category, s.price, s.cost
+        ORDER BY full_amt + deal_amt DESC
+        """, (day_from, day_to)):
+        waste = conn.execute(
+            "SELECT COALESCE(SUM(-qty),0) FROM stock_move WHERE sku_id=? AND type='报损' "
+            "AND day BETWEEN ? AND ?", (r["sku_id"], day_from, day_to)).fetchone()[0]
+        revenue = float(r["full_amt"] or 0) + float(r["deal_amt"] or 0)
+        rows.append({
+            "sku_id": r["sku_id"], "name": r["name"], "category": r["category"],
+            "sold": int(r["sold"] or 0),
+            "full_qty": int(r["full_qty"] or 0), "full_amt": float(r["full_amt"] or 0),
+            "deal_qty": int(r["deal_qty"] or 0), "deal_amt": float(r["deal_amt"] or 0),
+            "waste": int(waste or 0),
+            "gross": revenue - float(r["cost_amt"] or 0),
+        })
+    return rows
+
+
+# ---------------------------------------------------------------- 新品参考量
+def cold_start_qty(sku_id: str, weeks: int = 4) -> dict | None:
+    """还没卖过的新品，给一个「参考同类」的量。
+
+    取同品类在售单品最近 weeks 周的日均销量中位数，乘以星期系数（不乘，保持简单），
+    只作参考，界面上必须标明是冷启动，不是模型预测。
+    """
+    conn = connect()
+    row = conn.execute("SELECT category, mu FROM sku WHERE sku_id=?", (sku_id,)).fetchone()
+    if row is None:
+        return None
+    if float(row["mu"] or 0) > 0:
+        return None
+    if conn.execute("SELECT 1 FROM sales WHERE sku_id=? LIMIT 1", (sku_id,)).fetchone():
+        return None
+    peers = [r[0] for r in conn.execute(
+        "SELECT sku_id FROM sku WHERE category=? AND sku_id<>? AND mu>0",
+        (row["category"], sku_id))]
+    if not peers:
+        return None
+    start = (_date.fromisoformat(metrics.biz_day())
+             - timedelta(days=weeks * 7)).isoformat()
+    means = []
+    for p in peers:
+        q = conn.execute("SELECT COALESCE(SUM(qty),0) FROM sales WHERE sku_id=? AND day>=?",
+                         (p, start)).fetchone()[0]
+        means.append(float(q) / (weeks * 7))
+    means.sort()
+    mid = means[len(means) // 2]
+    return {"qty": max(1, int(round(mid))), "peers": len(means),
+            "category": row["category"], "median": mid}
+

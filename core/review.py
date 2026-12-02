@@ -12,9 +12,8 @@ import datetime as dt
 import pandas as pd
 
 from . import connect, pipeline
+from .hours import CLOSE_H
 from .rules import _last_day, _soldout_streak
-
-CLOSE_H = 21
 
 
 def _order_of(conn, sku_id: str, day: str) -> float:
