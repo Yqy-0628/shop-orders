@@ -31,6 +31,16 @@ if not defined PY (
 
 echo 使用解释器: %PY%
 
+netstat -ano | findstr ":8501" > "%TEMP%\port8501.txt" 2>nul
+findstr "LISTENING" "%TEMP%\port8501.txt" >nul 2>nul
+if not errorlevel 1 (
+  echo.
+  echo 服务已经在运行，直接打开浏览器即可：http://localhost:8501
+  start "" "http://localhost:8501"
+  timeout /t 3 >nul
+  exit /b 0
+)
+
 if not exist "data\shop.db" (
   echo 数据库不存在，正在用脚本重建...
   %PY% scripts\build_db.py
