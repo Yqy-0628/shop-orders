@@ -84,8 +84,8 @@ if owner:
 else:
     c3.metric("已确认款数", f"{len(done)} 款")
 c4.metric("已确认", f"{len(done)} / {len(plan)} 款" if owner else "店员只读")
-st.caption(f"数据就绪：{ready['label']}" +
-           (f"　{ready['advice']}" if ready["mode"] != "full" else ""))
+if ready["mode"] != "full":
+    st.caption(f"数据就绪：{ready['label']}　{ready['advice']}")
 
 # ---------------------------------------------------------------- 异常
 issues = data_issues()
@@ -93,13 +93,8 @@ if issues:
     st.subheader(f"异常事项　{len(issues)} 项")
     st.caption("以下数据问题会影响需求预测，请在确认订货前处理。")
     for it in issues:
-        a, b = st.columns([4, 1])
-        a.markdown(f"**{it['name']}**　{it['message']}")
-        if b.button("去处理", key=f"fix_{it['sku_id']}", width="stretch"):
-            st.session_state["sku_id"] = it["sku_id"]
-            st.switch_page("pages/2_收银结算.py")
-else:
-    st.success("未发现影响订货决策的数据异常。")
+        st.markdown(f"**{it['name']}**　{it['message']}")
+        st.caption(f"处理建议：{it['fix_hint']}")
 
 # ---------------------------------------------------------------- 需求预测与订货确认
 st.subheader("需求预测与订货确认")

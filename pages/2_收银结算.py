@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import ui
 from core import api, connect
-from core.hours import CLOSE_H, OPEN_H, hm, now_hour, now_hm
+from core.hours import now_hour, now_hm
 from core.metrics import biz_day
 
 ui.page("收银结算", "🧾")
@@ -67,7 +67,6 @@ with c3:
     st.caption(f"本单 {sum(cart.values())} 件" + ("　未结账" if cart else "　空"))
 
 # ---------------------------------------------------------------- 本单明细
-hour_opt = list(range(OPEN_H, CLOSE_H))
 hour = now_hour()
 
 total = 0.0
@@ -191,47 +190,3 @@ if c3.button("－1 件", key=f"inq_del_{sku_id}", width="stretch", disabled=inq 
     api.record_inquiry(sku_id, -1)
     st.rerun()
 st.caption("询价记录不进入销售流水、不调整库存，仅用于补全需求预测。")
-
-st.divider()
-
-# ---------------------------------------------------------------- 库存调整
-st.markdown("**库存调整**")
-st.caption("库存变动统一在此登记：到货记入库，报损记报废，盘点按实盘数量调平；无需审批，登记错误可反向登记一笔冲销。")
-labels = {f"{r['sku_id']} {r['name']}" + (f" {r['spec']}" if r["spec"] else ""): r["sku_id"]
-          for r in [dict(x) for x in connect().execute(
-              "SELECT sku_id, name, spec FROM sku ORDER BY sku_id")]}
-default = st.session_state.get("sku_id")
-idx = next((i for i, v in enumerate(labels.values()) if v == default), 0)
-
-with st.form("stock_move"):
-    c0, c1 = st.columns([1.2, 2.4])
-    kind = c0.selectbox("类型", ["到货", "报损", "盘点"])
-    pick = c1.selectbox("商品", list(labels.keys()), index=idx)
-    if kind == "到货":
-        c2, c3 = st.columns(2)
-        qty = c2.number_input("实收数量", 0, 999, 30)
-        sup = c3.text_input("供货商（手填）", placeholder="日配供应商")
-    elif kind == "报损":
-        qty = st.number_input("报废件数", 1, 99, 2)
-    else:
-        real = st.number_input("实盘数量", 0, 999, 0)
-    if st.form_submit_button(f"登记{kind}", width="stretch"):
-        if kind == "到货":
-            r = api.record_arrival(labels[pick], int(qty))
-            st.success(f"{pick.split()[1]} 到货 {qty} 件" + (f"　供货商 {sup}" if sup else ""))
-        elif kind == "报损":
-            api.record_waste(labels[pick], int(qty))
-            st.success(f"{pick.split()[1]} 报废 {qty} 件")
-        else:
-            r = api.record_count(labels[pick], int(real))
-            st.success(f"账面 {r['book']} → 实盘 {r['real']}，调整 {r['diff']:+d}")
-
-with st.expander("数据校正　补录漏记销量"):
-    with st.form("sale"):
-        pick = st.selectbox("商品", list(labels.keys()), index=idx, key="x_sku")
-        qty = st.number_input("件数", 1, 999, 5)
-        when = st.selectbox("时段", [hm(h) for h in hour_opt], index=now_hour(),
-                            label_visibility="collapsed")
-        if st.form_submit_button("记录", width="stretch"):
-            r = api.record_sale(labels[pick], int(qty), hour_opt[[hm(h) for h in hour_opt].index(when)])
-            st.success(f"{pick.split()[1]} 当日累计 {r['total']} 件")
