@@ -18,10 +18,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import ui
 from core import api, labels
 
-ui.page("标签", "🏷️")
+ui.page("标签打印", "🏷️")
 user = ui.guard()
 
-st.title("打印标签")
+st.title("标签打印")
 
 if not labels.FONT_OK:
     st.warning("当前环境缺少中文字体，中文会显示成方块。请在本机运行，"

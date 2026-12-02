@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""设置：商品清单、改价、新增单品、批量导入、历史流水、账号。"""
+"""系统设置：商品档案与改价、批量导入、历史流水、账号。"""
 import datetime
 import sys
 from pathlib import Path
@@ -12,14 +12,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import ui
 from core import api, metrics
 
-ui.page("设置", "⚙️")
+ui.page("系统设置", "⚙️")
 user = ui.guard()
 owner = user["role"] == "owner"
 
 SRC_CN = {"自制": "自制", "进货": "外购"}
 SRC_DB = {"自制": "自制", "外购": "进货"}
 
-st.title("设置")
+st.title("系统设置")
 rows = api.sku_rows(user["role"])
 
 
@@ -263,16 +263,16 @@ def account_block():
                "切换身份在侧栏「切换账号」。")
 
 
-t1, t2, t3, t4, t5 = st.tabs(["商品清单", "新增单品", "批量导入", "历史流水", "账号"])
+t1, t2, t3, t4 = st.tabs(["商品清单", "批量导入", "历史流水", "账号"])
 with t1:
     list_block()
+    with st.expander("新增一款"):
+        add_block()
 with t2:
-    add_block()
-with t3:
     catalog_block()
-with t4:
+with t3:
     sale_block()
-with t5:
+with t4:
     if owner:
         account_block()
     else:

@@ -12,10 +12,10 @@ from core import api, connect
 from core.hours import CLOSE_H, OPEN_H, hm, now_hour, now_hm
 from core.metrics import biz_day
 
-ui.page("收银", "🧾")
+ui.page("收银结算", "🧾")
 ui.guard()
 
-st.title("收银台")
+st.title("收银结算")
 day = biz_day()
 
 skus = {r["barcode"]: dict(r) for r in connect().execute(
@@ -33,12 +33,12 @@ st.caption(f"{day}　时刻自动取当前 {now_hm()}（北京时间）　单价
 
 # ---------------------------------------------------------------- 扫码
 n = st.session_state.setdefault("scan_n", 0)
-raw = st.text_area("扫码", height=88, key=f"scan_{n}",
-                   placeholder="扫码枪扫一下（一行一个码），或手输条码；按「加入本单」进单",
+raw = st.text_area("扫码", height=80, key=f"scan_{n}",
+                   placeholder="手输条码后点「加入本单」：SH203 菠萝包、SH401 三明治（多个码换行写）",
                    label_visibility="collapsed")
 c1, c2, c3 = st.columns([1, 1, 2.6])
 with c1:
-    if st.button("加入本单", type="primary", width="stretch", disabled=not raw.strip()):
+    if st.button("加入本单", type="primary", width="stretch"):
         codes = [ln.strip().upper() for ln in raw.splitlines() if ln.strip()]
         unknown = []
         for code in codes:
@@ -50,11 +50,13 @@ with c1:
             st.session_state.pop(f"cq_{row['sku_id']}", None)
         if unknown:
             st.error("未识别：" + "、".join(unknown))
-        if codes and len(codes) > len(unknown):
+        if not codes:
+            st.info("先在框里输一个条码，比如 SH203")
+        elif len(codes) > len(unknown):
             st.session_state["scan_n"] = n + 1
             st.rerun()
 with c2:
-    if st.button("清空本单", width="stretch", disabled=not cart):
+    if st.button("清空本单", width="stretch"):
         for k in list(cart):
             st.session_state.pop(f"cq_{k}", None)
             st.session_state.pop(f"cd_{k}", None)
@@ -62,17 +64,14 @@ with c2:
         st.session_state["pos_deal"] = {}
         st.rerun()
 with c3:
-    st.caption(f"本单 {sum(cart.values())} 件"
-               + ("　未结账，结完自动清空" if cart else "　扫了码就加进这一单"))
-st.caption("同一单里所有商品一起结账；只要一款不想要，在下面表格行尾点「移出」；"
-           "整单不要点「清空本单」。结完账发现扫错了，用小票旁的「作废这一单」。")
+    st.caption(f"本单 {sum(cart.values())} 件" + ("　未结账" if cart else "　空"))
 
 # ---------------------------------------------------------------- 本单明细
 hour_opt = list(range(OPEN_H, CLOSE_H))
 hour = now_hour()
 
+total = 0.0
 if cart:
-    total = 0.0
     remove = None
     for sku_id, qty in list(cart.items()):
         row = names[sku_id]
@@ -103,39 +102,40 @@ if cart:
         st.rerun()
 
     cart = {k: v for k, v in cart.items() if v > 0}
-    a, b, c = st.columns([2, 1.2, 1.8])
-    a.metric("合计", f"¥{total:.2f}")
-    pay = b.radio("收款方式", ["扫码", "现金"], horizontal=True,
-                  label_visibility="collapsed")
-    if pay == "现金":
-        cash = c.number_input("顾客给多少", 0.0, 9999.0, round(total, 2), 0.01,
-                              format="%.2f", label_visibility="collapsed")
-    else:
-        cash = total
-    if st.button("结账", type="primary", width="stretch",
-                 disabled=not cart or cash < total):
-        lines = [(k, v, (names[k]["salvage"] if deal.get(k) else None))
-                 for k, v in cart.items()]
-        res = api.checkout(lines, hour)
-        items = []
-        for k, v in cart.items():
-            row = names[k]
-            unit = float(row["salvage"] or 0) or round(float(row["price"]) * 0.5, 2)
-            unit = unit if deal.get(k) else float(row["price"])
-            items.append({"name": row["name"], "spec": row["spec"] or "",
-                          "qty": int(v), "unit": unit, "sub": unit * int(v)})
-        st.session_state["pos_receipt"] = {
-            "no": f"{day.replace('-', '')[4:]}-{now_hm().replace(':', '')}",
-            "at": f"{day} {now_hm()}", "pay": pay, "cash": float(cash),
-            "change": float(cash) - res["amount"], "total": res["amount"],
-            "items": items, "ids": res["ids"],
-        }
-        for k in list(cart):
-            st.session_state.pop(f"cq_{k}", None)
-            st.session_state.pop(f"cd_{k}", None)
-        st.session_state["pos_cart"] = {}
-        st.session_state["pos_deal"] = {}
-        st.rerun()
+
+a, b, c = st.columns([2, 1.2, 1.8])
+a.metric("合计", f"¥{total:.2f}")
+pay = b.radio("收款方式", ["扫码", "现金"], horizontal=True,
+              label_visibility="collapsed")
+if pay == "现金":
+    cash = c.number_input("顾客给多少", 0.0, 9999.0, round(total, 2), 0.01,
+                          format="%.2f", label_visibility="collapsed")
+else:
+    cash = total
+if st.button("结账", type="primary", width="stretch",
+             disabled=not cart or cash < total):
+    lines = [(k, v, (names[k]["salvage"] if deal.get(k) else None))
+             for k, v in cart.items()]
+    res = api.checkout(lines, hour)
+    items = []
+    for k, v in cart.items():
+        row = names[k]
+        unit = float(row["salvage"] or 0) or round(float(row["price"]) * 0.5, 2)
+        unit = unit if deal.get(k) else float(row["price"])
+        items.append({"name": row["name"], "spec": row["spec"] or "",
+                      "qty": int(v), "unit": unit, "sub": unit * int(v)})
+    st.session_state["pos_receipt"] = {
+        "no": f"{day.replace('-', '')[4:]}-{now_hm().replace(':', '')}",
+        "at": f"{day} {now_hm()}", "pay": pay, "cash": float(cash),
+        "change": float(cash) - res["amount"], "total": res["amount"],
+        "items": items, "ids": res["ids"],
+    }
+    for k in list(cart):
+        st.session_state.pop(f"cq_{k}", None)
+        st.session_state.pop(f"cd_{k}", None)
+    st.session_state["pos_cart"] = {}
+    st.session_state["pos_deal"] = {}
+    st.rerun()
 
 rc = st.session_state.get("pos_receipt")
 if rc:
@@ -194,42 +194,35 @@ st.caption("询价不进流水、不动库存，只用于把「被压住的需�
 
 st.divider()
 
-# ---------------------------------------------------------------- 到货/报损/盘点
-st.markdown("**库存变动**")
-st.caption("到货、报损、盘点都是给库存记一笔，不审批、不确认；记错了可以再记一笔冲掉。")
-t1, t2, t3 = st.tabs(["到货登记", "报损登记", "盘点校正"])
+# ---------------------------------------------------------------- 库存调整
+st.markdown("**库存调整**")
+st.caption("一处记库存变动：到货记入库，报损记废弃，盘点按实盘调平。不审批、不确认；记错了再记一笔冲掉。")
 labels = {f"{r['sku_id']} {r['name']}" + (f" {r['spec']}" if r["spec"] else ""): r["sku_id"]
           for r in [dict(x) for x in connect().execute(
               "SELECT sku_id, name, spec FROM sku ORDER BY sku_id")]}
 default = st.session_state.get("sku_id")
 idx = next((i for i, v in enumerate(labels.values()) if v == default), 0)
 
-with t1:
-    with st.form("arrival"):
-        pick = st.selectbox("商品", list(labels.keys()), index=idx)
-        c1, c2 = st.columns(2)
-        qty = c1.number_input("实收数量", 0, 999, 30)
-        sup = c2.text_input("供货商（手填）", placeholder="日配供应商")
-        if st.form_submit_button("记一笔到货", width="stretch"):
-            r = api.record_arrival(labels[pick], int(qty))
-            nm = pick.split()[1]
-            st.success(f"{nm} 到货 {qty} 件" + (f"　供货商 {sup}" if sup else "")
-                       + (f"　（原在途 {r['expected']}，差 {r['diff']:+d}）"
-                          if r["diff"] else ""))
-
-with t2:
-    with st.form("waste"):
-        pick = st.selectbox("商品", list(labels.keys()), index=idx)
+with st.form("stock_move"):
+    c0, c1 = st.columns([1.2, 2.4])
+    kind = c0.selectbox("类型", ["到货", "报损", "盘点"])
+    pick = c1.selectbox("商品", list(labels.keys()), index=idx)
+    if kind == "到货":
+        c2, c3 = st.columns(2)
+        qty = c2.number_input("实收数量", 0, 999, 30)
+        sup = c3.text_input("供货商（手填）", placeholder="日配供应商")
+    elif kind == "报损":
         qty = st.number_input("报废件数", 1, 99, 2)
-        if st.form_submit_button("登记报损", width="stretch"):
+    else:
+        real = st.number_input("实盘数量", 0, 999, 0)
+    if st.form_submit_button(f"记一笔{kind}", width="stretch"):
+        if kind == "到货":
+            r = api.record_arrival(labels[pick], int(qty))
+            st.success(f"{pick.split()[1]} 到货 {qty} 件" + (f"　供货商 {sup}" if sup else ""))
+        elif kind == "报损":
             api.record_waste(labels[pick], int(qty))
             st.success(f"{pick.split()[1]} 报废 {qty} 件")
-
-with t3:
-    with st.form("count"):
-        pick = st.selectbox("商品", list(labels.keys()), index=idx)
-        real = st.number_input("实盘数量", 0, 999, 0)
-        if st.form_submit_button("按实盘调平", width="stretch"):
+        else:
             r = api.record_count(labels[pick], int(real))
             st.success(f"账面 {r['book']} → 实盘 {r['real']}，调整 {r['diff']:+d}")
 

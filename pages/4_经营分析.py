@@ -14,11 +14,11 @@ from core import api, board, connect
 from core.api import day_review, scoreboard
 from core.metrics import biz_day
 
-ui.page("经营数据", "📊")
+ui.page("经营分析", "📊")
 user = ui.guard()
 ui.need_owner(user, "经营数据")
 
-st.title("经营数据")
+st.title("经营分析")
 days = st.radio("区间", [14, 28, 56], index=1, horizontal=True,
                 format_func=lambda d: f"近 {d} 天")
 

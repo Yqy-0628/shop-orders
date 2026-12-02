@@ -140,6 +140,32 @@ def record_decision(sku_id: str, qty: int, reason: str | None = None,
             "reason": reason or "", "ts": ts, "suggested": suggested}
 
 
+def decisions(day: str | None = None) -> dict:
+    """目标到货日已确认的订货记录，按 sku_id 取最新一条。
+
+    只认订货决策（params_json 里带 target_day），到货差异那类留痕不算。
+    """
+    day = _today(day)
+    conn = connect()
+    pat = '%"target_day": "' + day + '"}%'
+    rows = conn.execute(
+        "SELECT sku_id, adopted_qty, q_star, ts, username, params_json "
+        "FROM decision_log WHERE params_json LIKE ? ORDER BY id DESC",
+        (pat,)).fetchall()
+    out = {}
+    for r in rows:
+        if r["sku_id"] in out:
+            continue
+        try:
+            reason = json.loads(r["params_json"]).get("reason") or ""
+        except Exception:
+            reason = ""
+        out[r["sku_id"]] = {"qty": int(r["adopted_qty"] or 0),
+                            "suggested": r["q_star"], "ts": r["ts"],
+                            "user": r["username"], "reason": reason}
+    return out
+
+
 def record_arrival(sku_id: str, qty: int, day: str | None = None,
                    user: str = "boss") -> dict:
     """到货登记。把同一天的在途单转成已到货，数量以实收为准。
