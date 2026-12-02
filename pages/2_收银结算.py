@@ -34,7 +34,7 @@ st.caption(f"{day}　时刻自动取当前 {now_hm()}（北京时间）　单价
 # ---------------------------------------------------------------- 扫码
 n = st.session_state.setdefault("scan_n", 0)
 raw = st.text_area("扫码", height=80, key=f"scan_{n}",
-                   placeholder="手输条码后点「加入本单」：SH203 菠萝包、SH401 三明治（多个码换行写）",
+                   placeholder="手动输入条码后点「加入本单」：SH203 菠萝包、SH401 三明治（多个码换行写）",
                    label_visibility="collapsed")
 c1, c2, c3 = st.columns([1, 1, 2.6])
 with c1:
@@ -108,7 +108,7 @@ a.metric("合计", f"¥{total:.2f}")
 pay = b.radio("收款方式", ["扫码", "现金"], horizontal=True,
               label_visibility="collapsed")
 if pay == "现金":
-    cash = c.number_input("顾客给多少", 0.0, 9999.0, round(total, 2), 0.01,
+    cash = c.number_input("实收金额", 0.0, 9999.0, round(total, 2), 0.01,
                           format="%.2f", label_visibility="collapsed")
 else:
     cash = total
@@ -157,7 +157,7 @@ if rc:
         if r2.button("作废这一单", width="stretch"):
             api.void_sale(rc.get("ids") or [])
             st.session_state.pop("pos_receipt", None)
-            st.warning(f"已作废 {rc['no']}，这几行销售已从流水里删掉")
+            st.warning(f"已作废 {rc['no']}，对应销售记录已从流水删除")
             st.rerun()
 
 st.divider()
@@ -171,32 +171,32 @@ with st.form("soldout"):
     with c1:
         pick = st.selectbox("商品", opts, key="so_pick", label_visibility="collapsed")
     with c2:
-        go = st.form_submit_button("标记售罄（记下此刻）", width="stretch")
+        go = st.form_submit_button("登记售罄（记录当前时刻）", width="stretch")
 sku_id = pick.split()[0]
 cur = stock.get(sku_id, {})
-st.caption(f"账面剩余 {cur.get('left', 0)} 件；现在 {now_hm()}，"
-           "标记后从此刻起不再卖，剩余进打烊盘点。卖完点一下就行。")
+st.caption(f"账面结存 {cur.get('left', 0)} 件；当前 {now_hm()}，"
+           "登记后自该时刻起停止销售，剩余转入日终盘点。")
 if go:
     api.record_soldout(sku_id)
     st.success(f"{names[sku_id]['name']} 记为 {now_hm()} 售罄")
 
-st.markdown("**询价**　顾客想买但没货，单独记，不算销量")
+st.markdown("**询价**　顾客有购买意愿但无货，单独登记，不计入销量")
 inq = api.inquiry_of(sku_id)
 c1, c2, c3 = st.columns([3, 1, 1])
-c1.caption(f"今日这款被问：**{inq} 件**")
+c1.caption(f"今日登记询价：**{inq} 件**")
 if c2.button("＋1 件", key=f"inq_add_{sku_id}", width="stretch"):
     api.record_inquiry(sku_id, 1)
     st.rerun()
 if c3.button("－1 件", key=f"inq_del_{sku_id}", width="stretch", disabled=inq <= 0):
     api.record_inquiry(sku_id, -1)
     st.rerun()
-st.caption("询价不进流水、不动库存，只用于把「被压住的需求」补回预测。")
+st.caption("询价记录不进入销售流水、不调整库存，仅用于补全需求预测。")
 
 st.divider()
 
 # ---------------------------------------------------------------- 库存调整
 st.markdown("**库存调整**")
-st.caption("一处记库存变动：到货记入库，报损记废弃，盘点按实盘调平。不审批、不确认；记错了再记一笔冲掉。")
+st.caption("库存变动统一在此登记：到货记入库，报损记报废，盘点按实盘数量调平；无需审批，登记错误可反向登记一笔冲销。")
 labels = {f"{r['sku_id']} {r['name']}" + (f" {r['spec']}" if r["spec"] else ""): r["sku_id"]
           for r in [dict(x) for x in connect().execute(
               "SELECT sku_id, name, spec FROM sku ORDER BY sku_id")]}
@@ -215,7 +215,7 @@ with st.form("stock_move"):
         qty = st.number_input("报废件数", 1, 99, 2)
     else:
         real = st.number_input("实盘数量", 0, 999, 0)
-    if st.form_submit_button(f"记一笔{kind}", width="stretch"):
+    if st.form_submit_button(f"登记{kind}", width="stretch"):
         if kind == "到货":
             r = api.record_arrival(labels[pick], int(qty))
             st.success(f"{pick.split()[1]} 到货 {qty} 件" + (f"　供货商 {sup}" if sup else ""))
@@ -226,7 +226,7 @@ with st.form("stock_move"):
             r = api.record_count(labels[pick], int(real))
             st.success(f"账面 {r['book']} → 实盘 {r['real']}，调整 {r['diff']:+d}")
 
-with st.expander("数据校正　漏记的销量补录"):
+with st.expander("数据校正　补录漏记销量"):
     with st.form("sale"):
         pick = st.selectbox("商品", list(labels.keys()), index=idx, key="x_sku")
         qty = st.number_input("件数", 1, 999, 5)

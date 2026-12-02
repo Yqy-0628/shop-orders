@@ -25,8 +25,8 @@ rows = api.sku_rows(user["role"])
 
 # ---------------------------------------------------------------- 商品清单
 def list_block():
-    st.caption("直接在表格里改：规格、来源、供货商、进价、售价、临期价、保质期。"
-               "改完点下面「保存改动」。")
+    st.caption("可直接在表格中修改规格、来源、供货商、进价、售价、临期价与保质期；"
+               "修改后点击「保存改动」。")
     view = []
     for r in rows:
         v = {"编号": r["sku_id"], "品名": r["name"], "品类": r["category"],
@@ -107,7 +107,7 @@ def add_block():
         source = c8.radio("来源", ("自制", "外购"), horizontal=True)
         spec = c9.text_input("规格/口味", placeholder="原味")
         supplier = c10.text_input("供货商", placeholder="外购才填")
-        go = st.form_submit_button("上架这一款", type="primary")
+        go = st.form_submit_button("新增商品", type="primary")
 
     if not go:
         return
@@ -121,8 +121,8 @@ def add_block():
     except ValueError as e:
         st.error(str(e))
         return
-    st.success(f"已上架「{name}」：编号 {res['sku_id']}，条码 {res['barcode']}")
-    st.caption("现在就能收银与打印标签；满两周有销量后进入预测。")
+    st.success(f"已新增「{name}」：编号 {res['sku_id']}，条码 {res['barcode']}")
+    st.caption("新增后即可用于收银与标签打印；累计两周销量后纳入需求预测。")
 
 
 # ---------------------------------------------------------------- 批量导入
@@ -220,7 +220,7 @@ def sale_block():
         rng = st.date_input("覆盖区间",
                             value=(datetime.date.fromisoformat(s["days"][0]),
                                    datetime.date.fromisoformat(s["days"][-1])))
-    if st.button("写入数据库", type="primary", disabled=not checked["ok"]):
+    if st.button("写入销售流水", type="primary", disabled=not checked["ok"]):
         rr = (rng[0].isoformat(), rng[1].isoformat()) if replace and rng and len(rng) == 2 else None
         done = api.import_commit(checked["ok"], rr)
         st.success(f"已写入 {done['rows']} 行 / {done['units']:,} 件，"
@@ -244,7 +244,7 @@ def sale_block():
                        "类型": i["kind"], "说明": i["detail"]} for i in rec["issues"][:40]],
                      width="stretch", hide_index=True)
     else:
-        st.success("该区间账目一致")
+        st.success("该区间销售记录一致")
 
 
 # ---------------------------------------------------------------- 账号
@@ -259,7 +259,7 @@ def account_block():
                 st.success("已重置")
             except ValueError as e:
                 st.error(str(e))
-    st.caption("店主可用全部页面；店员可用今日、收银、标签、设置（只读）。"
+    st.caption("店主可用全部页面；店员可用订货决策、收银结算、标签打印、系统设置（只读）。"
                "切换身份在侧栏「切换账号」。")
 
 

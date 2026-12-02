@@ -57,7 +57,7 @@ def build_plan(day: str) -> list[dict]:
             item["tiers"] = [(t["name"], int(t["qty"])) for t in sg["tiers"]]
             if sg.get("optimum"):
                 item["rec"] = int(round(float(sg["optimum"]["qty"])))
-                item["note"] = "报童模型最优量"
+                item["note"] = "报童模型最优解"
             elif sg["tiers"]:
                 item["rec"] = int(sg["tiers"][1]["qty"])
                 item["note"] = "三档中间值"
@@ -91,15 +91,15 @@ st.caption(f"数据就绪：{ready['label']}" +
 issues = data_issues()
 if issues:
     st.subheader(f"异常事项　{len(issues)} 项")
-    st.caption("这些问题会让预测失真，确认订货前先处理。")
+    st.caption("以下数据问题会影响需求预测，请在确认订货前处理。")
     for it in issues:
         a, b = st.columns([4, 1])
         a.markdown(f"**{it['name']}**　{it['message']}")
-        if b.button("去核", key=f"fix_{it['sku_id']}", width="stretch"):
+        if b.button("去处理", key=f"fix_{it['sku_id']}", width="stretch"):
             st.session_state["sku_id"] = it["sku_id"]
             st.switch_page("pages/2_收银结算.py")
 else:
-    st.success("没有影响决策的数据异常。")
+    st.success("未发现影响订货决策的数据异常。")
 
 # ---------------------------------------------------------------- 需求预测与订货确认
 st.subheader("需求预测与订货确认")
@@ -112,11 +112,11 @@ for x in plan:
     view.append({
         "编号": x["sku_id"], "品名": x["name"], "品类": x["category"],
         "来源": x["source"], "供货商": x["supplier"] or "—",
-        "预测": x["pv"] if x["pv"] is not None else "—",
-        "区间": f"{x['lo']}–{x['hi']}" if x["lo"] is not None else "—",
-        "低": low, "中": mid, "高": high,
-        "推荐": x["rec"],
-        "实订": int(done[x["sku_id"]]["qty"]) if x["sku_id"] in done else x["rec"],
+        "预测需求量": x["pv"] if x["pv"] is not None else "—",
+        "90% 区间": f"{x['lo']}–{x['hi']}" if x["lo"] is not None else "—",
+        "低档": low, "中档": mid, "高档": high,
+        "建议订货量": x["rec"],
+        "实订量": int(done[x["sku_id"]]["qty"]) if x["sku_id"] in done else x["rec"],
     })
 
 if owner:
@@ -129,26 +129,26 @@ if owner:
             "品类": st.column_config.TextColumn(disabled=True, width="small"),
             "来源": st.column_config.TextColumn(disabled=True, width="small"),
             "供货商": st.column_config.TextColumn(disabled=True, width="small"),
-            "预测": st.column_config.NumberColumn(disabled=True, width="small"),
-            "区间": st.column_config.TextColumn(disabled=True, width="small"),
-            "低": st.column_config.NumberColumn(disabled=True, width="small"),
-            "中": st.column_config.NumberColumn(disabled=True, width="small"),
-            "高": st.column_config.NumberColumn(disabled=True, width="small"),
-            "推荐": st.column_config.NumberColumn(disabled=True, width="small"),
-            "实订": st.column_config.NumberColumn(min_value=0, max_value=999,
-                                                 step=1, width="small"),
+            "预测需求量": st.column_config.NumberColumn(disabled=True, width="small"),
+            "90% 区间": st.column_config.TextColumn(disabled=True, width="small"),
+            "低档": st.column_config.NumberColumn(disabled=True, width="small"),
+            "中档": st.column_config.NumberColumn(disabled=True, width="small"),
+            "高档": st.column_config.NumberColumn(disabled=True, width="small"),
+            "建议订货量": st.column_config.NumberColumn(disabled=True, width="small"),
+            "实订量": st.column_config.NumberColumn(min_value=0, max_value=999,
+                                                  step=1, width="small"),
         },
     )
     edited = pd.DataFrame(edited)
 else:
     edited = pd.DataFrame(view)
-    st.dataframe(edited.drop(columns=["推荐"]), width="stretch", hide_index=True,
+    st.dataframe(edited.drop(columns=["建议订货量"]), width="stretch", hide_index=True,
                  height=460)
-    st.caption("店员只读预测与确认结果，订货由店主拍板。")
+    st.caption("店员仅可查看预测与确认结果，订货决策由店主执行。")
 
-qty = pd.to_numeric(edited["实订"], errors="coerce").fillna(0).round().astype(int)
+qty = pd.to_numeric(edited["实订量"], errors="coerce").fillna(0).round().astype(int)
 total_qty = int(qty.sum())
-total_amt = sum(int(r["实订"]) * next(x["cost"] for x in plan if x["sku_id"] == r["编号"])
+total_amt = sum(int(r["实订量"]) * next(x["cost"] for x in plan if x["sku_id"] == r["编号"])
                 for _, r in edited.iterrows())
 k1, k2, k3 = st.columns(3)
 k1.metric("合计订货量", f"{total_qty} 件")
@@ -156,7 +156,7 @@ if owner:
     k2.metric("合计金额", ui.money(total_amt))
 k3.metric("涉及供货商", f"{len({x['supplier'] for x in plan if x['supplier']})} 家")
 
-with st.expander("单品预测依据（答辩用）"):
+with st.expander("单品预测依据"):
     pick = st.selectbox("商品", [f"{x['sku_id']}　{x['name']}" for x in plan])
     one = plan[[f"{x['sku_id']}　{x['name']}" for x in plan].index(pick)]
     if one["pv"] is not None:
@@ -167,7 +167,7 @@ with st.expander("单品预测依据（答辩用）"):
         if one["tiers"]:
             st.dataframe([{"档位": n, "订货量": q} for n, q in one["tiers"]],
                          hide_index=True, width="stretch")
-        st.caption(f"推荐 {one['rec']} 件（{one['note']}）")
+        st.caption(f"建议订货量 {one['rec']} 件（{one['note']}）")
     else:
         st.info(one["note"])
 
@@ -176,11 +176,11 @@ if owner:
     if st.button("确认订货", type="primary", width="stretch",
                  disabled=blocked or total_qty == 0):
         for _, r in edited.iterrows():
-            n = int(r["实订"] or 0)
+            n = int(r["实订量"] or 0)
             if n > 0:
                 record_decision(r["编号"], n, day=target, user=user["username"])
         st.cache_data.clear()
-        st.success(f"已确认 {len([1 for _, r in edited.iterrows() if int(r['实订'] or 0) > 0])} 款、"
+        st.success(f"已确认 {len([1 for _, r in edited.iterrows() if int(r['实订量'] or 0) > 0])} 款、"
                    f"{total_qty} 件；单据已可按供货商导出")
         st.rerun()
     if blocked:
@@ -192,7 +192,7 @@ if owner:
 # ---------------------------------------------------------------- 订货单
 st.subheader("订货单（导出给采购 / 后厨）")
 st.caption("确认的实订量按供货商拆成外购采购单，自制品并成一张生产计划；导出 CSV，系统不对接供应商下单。")
-confirmed = {x["sku_id"]: int(r["实订"] or 0) for _, r in edited.iterrows()}
+confirmed = {x["sku_id"]: int(r["实订量"] or 0) for _, r in edited.iterrows()}
 items = [dict(x, qty=confirmed[x["sku_id"]]) for x in plan if confirmed.get(x["sku_id"], 0) > 0]
 if not items:
     st.info("实订量都是 0，没有要出的单。")
@@ -224,8 +224,8 @@ else:
 # ---------------------------------------------------------------- 决策留痕
 with st.expander("决策留痕（本目标日已确认）"):
     if done:
-        st.dataframe([{"编号": k, "实订": v["qty"], "建议": v["suggested"],
-                       "原因": v["reason"] or "按建议", "人": v["user"], "时间": v["ts"]}
+        st.dataframe([{"编号": k, "实订量": v["qty"], "建议量": v["suggested"],
+                       "确认说明": v["reason"] or "采用建议值", "操作人": v["user"], "时间": v["ts"]}
                       for k, v in sorted(done.items())],
                      hide_index=True, width="stretch")
     else:

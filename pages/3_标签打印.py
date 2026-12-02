@@ -91,11 +91,11 @@ if not wo:
     st.info("商品清单为空，先去设置页建档。")
     st.stop()
 
-st.subheader("本次要打的款")
-st.caption("商品清单里的全部款都在这儿，直接填枚数；两种枚数都填 0 就是这次不打，不用删行。"
-           "「处理枚数」打出来的是带红色「临期特价」的标，处理价默认取档案临期价。")
+st.subheader("标签工作单")
+st.caption("工作单包含全部商品，直接填写两类标签枚数；两类均为 0 表示本次不打印，无需删除行。"
+           "「处理枚数」生成带红色「临期特价」标识的价签，处理价默认取档案临期价。")
 b1, b2, b3 = st.columns(3)
-if b1.button("沿用上次数量", width="stretch"):
+if b1.button("沿用上次枚数", width="stretch"):
     st.session_state["label_wo"] = seed_all(only_last=True)
     st.session_state["label_ver"] = ver + 1
     st.rerun()
@@ -105,7 +105,7 @@ if b2.button("每款 1 枚", width="stretch"):
                                     for k, v in wo.items()}
     st.session_state["label_ver"] = ver + 1
     st.rerun()
-if b3.button("全部清零", width="stretch"):
+if b3.button("全部置 0", width="stretch"):
     st.session_state["label_wo"] = {k: {"qty": 0, "price": v["price"], "deal_qty": 0,
                                         "deal_price": v["deal_price"]}
                                     for k, v in wo.items()}
@@ -124,7 +124,7 @@ frame = pd.DataFrame([{
 } for k, v in wo.items() if by_id[k]["category"] in show])
 
 if frame.empty:
-    st.info("当前筛选下没有要打的款，换个品类筛选。")
+    st.info("当前筛选条件下无商品，请调整品类筛选。")
     st.stop()
 
 edited = st.data_editor(
@@ -158,11 +158,11 @@ skip = len(edited) - kinds
 pages = max(1, (total + per - 1) // per)
 st.caption(f"{kinds} 款 · {total} 枚（正价 {int(qty.sum())} / 处理 {int(dqty.sum())}）"
            f"　约 {pages} 页（每页 {per} 枚）"
-           + (f"　另有 {skip} 款不打" if skip else ""))
+           + (f"　另有 {skip} 款不打印" if skip else ""))
 amount = sum(int(r["正价枚数"] or 0) * float(r["售价"])
              + int(r["处理枚数"] or 0) * float(r["处理价"])
              for _, r in edited.iterrows())
-st.caption(f"这批标签面值合计 ¥{amount:,.2f}（按工作单两档价，不是档案价）")
+st.caption(f"本批标签面值合计 ¥{amount:,.2f}（按工作单两档价，非档案价）")
 
 if st.button("生成标签", type="primary", disabled=total == 0):
     plan = {r["_id"]: int(r["正价枚数"] or 0) + int(r["处理枚数"] or 0)

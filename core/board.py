@@ -111,26 +111,26 @@ def headline(days=28, conn=None):
            WHERE s.day BETWEEN ? AND ?
            GROUP BY s.sku_id ORDER BY n DESC LIMIT 2""", (start, end)):
         tips.append(dict(kind="提量", sku=r["name"], value=r["n"],
-                         text=f"近 7 天卖光 {r['n']} 天，明天可多订一点"))
+                         text=f"近 7 天有 {r['n']} 天售罄，建议上调该单品订货量"))
 
     # 2) 报损率最高的品类
     cats = category_loss(days, conn)
     bad = [c for c in cats if c["in_qty"] >= 50 and c["waste_rate"] >= 0.15]
     for c in bad[:1]:
         tips.append(dict(kind="降量", sku=c["category"], value=c["waste_rate"],
-                         text=f"报损率 {c['waste_rate']*100:.0f}%，高于 15%，"
-                               f"该品类可以少订"))
+                         text=f"报损率 {c['waste_rate']*100:.0f}%，高于 15% 阈值，"
+                               f"建议下调该品类订货量"))
 
     # 3) 全店的钱主要漏在哪
     s = kpi(conn)
     if s["spoilage_loss"]:
         if s["ratio"] >= 1:
             tips.append(dict(kind="结构", sku="全店", value=s["ratio"],
-                             text=f"缺货损失是报损的 {s['ratio']:.1f} 倍，"
-                                  f"整体订得偏保守，宁多勿少"))
+                             text=f"缺货损失为报损的 {s['ratio']:.1f} 倍，"
+                                  f"整体订货策略偏保守，建议适度上调服务水平"))
         else:
             tips.append(dict(kind="结构", sku="全店", value=s["ratio"],
-                             text=f"报损是缺货损失的 {1/s['ratio']:.1f} 倍，"
-                                  f"整体订多了，该收一收"))
+                             text=f"报损为缺货损失的 {1/s['ratio']:.1f} 倍，"
+                                  f"整体订货量偏高，建议适度下调"))
 
     return tips
