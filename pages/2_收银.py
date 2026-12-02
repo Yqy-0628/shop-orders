@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
-"""收银台：扫码入单 → 加减件数 → 结账；售罄、到货、报损、盘点都在这一页。"""
-import datetime
+"""收银台：扫码入单 → 加减件数 → 结账；售罄、询价、到货、报损、盘点都在这一页。"""
 import sys
 from pathlib import Path
 
@@ -10,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import ui
 from core import api, connect
-from core.hours import CLOSE_H, OPEN_H, hm
+from core.hours import CLOSE_H, OPEN_H, hm, now_hour, now_hm
 from core.metrics import biz_day
 
 ui.page("收银", "🧾")
@@ -31,7 +30,7 @@ st.session_state["pos_cart"] = cart
 deal = st.session_state.setdefault("pos_deal", {})
 n = st.session_state.setdefault("scan_n", 0)
 
-st.caption(f"{day}　单价取商品档案，改价到设置页")
+st.caption(f"{day}　时刻自动取当前 {now_hm()}（北京时间）　单价取商品档案，改价到设置页")
 
 # ---------------------------------------------------------------- 扫码
 raw = st.text_area("扫码区", height=100, key=f"scan_box_{n}",
@@ -67,9 +66,7 @@ with c3:
 
 # ---------------------------------------------------------------- 本单明细
 hour_opt = list(range(OPEN_H, CLOSE_H))
-hour = st.selectbox("成交时刻", [hm(h) for h in hour_opt],
-                    index=min(datetime.datetime.now().hour, CLOSE_H - 1),
-                    label_visibility="collapsed")
+hour = now_hour()
 
 if cart:
     total = 0.0
@@ -109,7 +106,7 @@ if cart:
         if st.button("结账", type="primary", width="stretch", disabled=not cart):
             lines = [(k, v, (names[k]["salvage"] if deal.get(k) else None))
                      for k, v in cart.items()]
-            res = api.checkout(lines, hour_opt[[hm(h) for h in hour_opt].index(hour)])
+            res = api.checkout(lines, hour)
             st.session_state["pos_flash"] = {"msg": f"已结账 {res['items']} 件　"
                                                      f"¥{res['amount']:.2f}", "lines": len(lines)}
             for k in list(cart):
@@ -125,26 +122,34 @@ if flash:
 
 st.divider()
 
-# ---------------------------------------------------------------- 售罄
+# ---------------------------------------------------------------- 售罄 + 询价
 st.subheader("售罄标记")
 stock = {x["sku_id"]: x for x in api.day_close()["rows"]}
+opts = [f"{k} {v['name']}" for k, v in sorted(names.items())]
 with st.form("soldout"):
-    c1, c2, c3 = st.columns([2.2, 1, 1])
+    c1, c2 = st.columns([2.5, 1])
     with c1:
-        pick = st.selectbox("商品", [f"{k} {v['name']}" for k, v in sorted(names.items())],
-                            label_visibility="collapsed")
+        pick = st.selectbox("商品", opts, key="so_pick", label_visibility="collapsed")
     with c2:
-        so_hour = st.selectbox("时刻", [hm(h) for h in hour_opt], index=15,
-                               label_visibility="collapsed")
-    with c3:
         go = st.form_submit_button("标记售罄", width="stretch")
-    cur = stock.get(pick.split()[0], {})
-    st.caption(f"账面剩余 {cur.get('left', 0)} 件；标记后从此刻起不再销售，"
-               "剩余计入打烊盘点")
-    if go:
-        sku_id = pick.split()[0]
-        api.record_soldout(sku_id, hour_opt[[hm(h) for h in hour_opt].index(so_hour)])
-        st.success(f"{names[sku_id]['name']} 记为 {so_hour} 售罄")
+sku_id = pick.split()[0]
+cur = stock.get(sku_id, {})
+st.caption(f"账面剩余 {cur.get('left', 0)} 件；标记时刻取当前 {now_hm()}，"
+           "标记后从此刻起不再销售，剩余计入打烊盘点")
+if go:
+    api.record_soldout(sku_id)
+    st.success(f"{names[sku_id]['name']} 记为 {now_hm()} 售罄")
+
+inq = api.inquiry_of(sku_id)
+c1, c2, c3 = st.columns([3, 1, 1])
+c1.caption(f"今日询价（顾客想买但没货）：**{inq} 件**")
+if c2.button("＋1 有人问", key=f"inq_add_{sku_id}", width="stretch"):
+    api.record_inquiry(sku_id, 1)
+    st.rerun()
+if c3.button("撤回 1 件", key=f"inq_del_{sku_id}", width="stretch", disabled=inq <= 0):
+    api.record_inquiry(sku_id, -1)
+    st.rerun()
+st.caption("询价不是销量：不进流水、不动库存，只作为「被压住的需求」进入预测。")
 
 st.divider()
 
@@ -201,7 +206,7 @@ with st.expander("数据校正　漏记的销量补录"):
     with st.form("sale"):
         pick = st.selectbox("商品", list(labels.keys()), index=idx, key="x_sku")
         qty = st.number_input("件数", 1, 999, 5)
-        when = st.selectbox("时段", [hm(h) for h in hour_opt], index=14,
+        when = st.selectbox("时段", [hm(h) for h in hour_opt], index=now_hour(),
                             label_visibility="collapsed")
         if st.form_submit_button("记录", width="stretch"):
             r = api.record_sale(labels[pick], int(qty), hour_opt[[hm(h) for h in hour_opt].index(when)])

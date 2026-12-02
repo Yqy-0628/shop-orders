@@ -297,5 +297,68 @@ class TestImport(ShopCase):
         self.assertIn("超卖", kinds)
 
 
+class TestInquiry(ShopCase):
+    """询价：想买没货的量只进需求，不进流水、不动库存。"""
+
+    def _demand_sum(self, sku):
+        df = pipeline.load_daily(self.conn, sku)
+        df = pipeline.fill_demand(df, pipeline.hourly_rate(self.conn, sku))
+        return float(df["demand"].sum())
+
+    def test_inquiry_raises_demand_not_sales(self):
+        sku = "面包01" if self.conn.execute(
+            "SELECT 1 FROM sku WHERE sku_id='面包01'").fetchone() else self.any_sku()
+        day = "2026-11-09"
+        before_sales = self.conn.execute(
+            "SELECT COALESCE(SUM(qty),0) FROM sales WHERE sku_id=? AND day=?",
+            (sku, day)).fetchone()[0]
+        before_demand = self._demand_sum(sku)
+        r = api.record_inquiry(sku, 3, day=day)
+        self.assertEqual(r["total"], 3)
+        after_sales = self.conn.execute(
+            "SELECT COALESCE(SUM(qty),0) FROM sales WHERE sku_id=? AND day=?",
+            (sku, day)).fetchone()[0]
+        self.assertEqual(after_sales, before_sales)
+        self.assertGreaterEqual(self._demand_sum(sku), before_demand + 3)
+
+    def test_undo_never_goes_negative(self):
+        sku = self.any_sku()
+        day = "2026-11-09"
+        api.record_inquiry(sku, 1, day=day)
+        r = api.record_inquiry(sku, -1, day=day)
+        self.assertEqual(r["total"], 0)
+        left = self.conn.execute(
+            "SELECT COALESCE(SUM(qty),0) FROM lost_sale WHERE sku_id=? AND day=?",
+            (sku, day)).fetchone()[0]
+        self.assertEqual(left, 0)
+        r2 = api.record_inquiry(sku, -1, day=day)
+        self.assertEqual(r2["total"], 0)
+
+    def test_totals_and_money(self):
+        sku = self.any_sku()
+        api.record_inquiry(sku, 2, day="2026-11-09")
+        tot = {x["sku_id"]: x for x in api.inquiry_totals(day="2026-11-09")}
+        self.assertIn(sku, tot)
+        self.assertEqual(tot[sku]["qty"], 2)
+        self.assertGreater(tot[sku]["amount"], 0)
+
+
+class TestTimeDefaults(ShopCase):
+    """不填时刻就按当前北京时间记，不再默认 15 点。"""
+
+    def test_soldout_and_sale_use_now(self):
+        from core.hours import now_hour
+        sku = self.any_sku()
+        api.record_soldout(sku, day="2026-11-09")
+        h = self.conn.execute(
+            "SELECT start_hour FROM stockout_mark WHERE sku_id=? AND day='2026-11-09'",
+            (sku,)).fetchone()[0]
+        self.assertEqual(int(h), now_hour())
+        api.record_sale(sku, 2, day="2026-11-09")
+        h2 = self.conn.execute(
+            "SELECT hour FROM sales ORDER BY id DESC LIMIT 1").fetchone()[0]
+        self.assertEqual(int(h2), now_hour())
+
+
 if __name__ == "__main__":
     unittest.main()

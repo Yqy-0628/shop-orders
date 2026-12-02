@@ -74,6 +74,17 @@ CREATE TABLE app_user (
   role     TEXT NOT NULL CHECK (role IN ('owner','clerk'))
 );
 
+-- 询价：货架空了以后，顾客来问但没买。这不是销量，是被压住的需求，
+-- 单独记，预测时按天加回到需求里，避免把「想买没买到」当成没需求。
+CREATE TABLE IF NOT EXISTS lost_sale (
+  id     INTEGER PRIMARY KEY AUTOINCREMENT,
+  sku_id TEXT NOT NULL REFERENCES sku(sku_id),
+  day    TEXT NOT NULL,
+  hour   INTEGER NOT NULL,
+  qty    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lost_sku_day ON lost_sale(sku_id, day);
+
 -- 标签打印记录：记下每款最近一次印了多少，第二天打开默认沿用
 CREATE TABLE label_print (
   id     INTEGER PRIMARY KEY AUTOINCREMENT,

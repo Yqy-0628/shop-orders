@@ -15,6 +15,9 @@ ui.page("设置", "⚙️")
 user = ui.guard()
 owner = user["role"] == "owner"
 
+SRC_CN = {"自制": "自制", "进货": "外购"}
+SRC_DB = {"自制": "自制", "外购": "进货"}
+
 st.title("设置")
 rows = api.sku_rows(user["role"])
 
@@ -22,7 +25,7 @@ rows = api.sku_rows(user["role"])
 # ---------------------------------------------------------------- 商品清单
 def list_block():
     view = [{"编号": r["sku_id"], "品名": r["name"], "品类": r["category"],
-             "规格": r["spec"] or "", "来源": r["source"],
+             "规格": r["spec"] or "", "来源": SRC_CN.get(r["source"], r["source"]),
              "供货商": r.get("supplier") or "", "售价": float(r["price"])}
             for r in rows]
     if owner:
@@ -65,7 +68,7 @@ def list_block():
         if st.form_submit_button("保存", type="primary"):
             try:
                 api.update_sku(cur["sku_id"], cost, price, salv, int(shelf))
-                api.set_sku_meta(cur["sku_id"], source, spec, supplier)
+                api.set_sku_meta(cur["sku_id"], SRC_DB[source], spec, supplier)
                 st.success(f"{cur['name']} 已保存，收银价与临界比即时生效")
             except ValueError as e:
                 st.error(f"未保存：{e}")
@@ -99,7 +102,7 @@ def add_block():
         return
     try:
         res = api.add_sku(name, category, cost, price, int(shelf), spec=spec,
-                          source=source, salvage=salvage, supplier=supplier)
+                          source=SRC_DB[source], salvage=salvage, supplier=supplier)
     except ValueError as e:
         st.error(str(e))
         return
@@ -115,7 +118,6 @@ def catalog_block():
                            "text/csv", width="stretch")
     with c2:
         st.caption("表头固定：编号,品名,品类,规格,来源,进价,售价,临期价,保质期,条码,供货商")
-
     up = st.file_uploader("上传商品资料 CSV", type=["csv", "txt"], key="sku_up")
     pasted = st.text_area("或粘贴内容", height=90, key="sku_paste",
                           placeholder="编号,品名,品类,规格,来源,进价,售价,临期价,保质期,条码,供货商",

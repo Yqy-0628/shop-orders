@@ -37,9 +37,24 @@ def _effective_db_path():
 DB_PATH = _effective_db_path()
 
 
+def _ensure_tables(conn):
+    """老库补表：询价（想买但没货）是后加的，不重建整库。"""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS lost_sale ("
+        "  id     INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "  sku_id TEXT NOT NULL,"
+        "  day    TEXT NOT NULL,"
+        "  hour   INTEGER NOT NULL,"
+        "  qty    INTEGER NOT NULL)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_lost_sku_day ON lost_sale(sku_id, day)")
+
+
 def connect(path=None):
     # Streamlit 每次重跑脚本都换线程，而连接是缓存在 session_state 里的，
     # 所以必须关掉同线程检查，否则切页就报 ProgrammingError。
     conn = sqlite3.connect(path or DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    _ensure_tables(conn)
     return conn

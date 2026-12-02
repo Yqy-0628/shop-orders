@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """商品档案批量导入。
 
-表头固定：编号,品名,分类,规格,来源,进价,售价,处理价,保质期,条码
+表头固定：编号,品名,品类,规格,来源,进价,售价,临期价,保质期,条码,供货商
 编号已存在就更新档案，不存在就新增；新增的单品没有销量，按冷启动档处理。
 """
 from __future__ import annotations
@@ -20,14 +20,14 @@ ALIAS = {
     "source": ("来源", "生产方式", "自制进货", "source"),
     "cost": ("进价", "成本", "cost"),
     "price": ("售价", "单价", "价格", "price"),
-    "salvage": ("处理价", "残值", "salvage"),
+    "salvage": ("临期价", "处理价", "残值", "salvage"),
     "shelf": ("保质期", "保质天数", "shelf_life_days"),
     "barcode": ("条码", "短码", "条形码", "barcode"),
     "supplier": ("供货商", "供应商", "供应商名称", "supplier"),
 }
 
 REQUIRED = ("sku_id", "name", "category", "cost", "price", "shelf")
-TEMPLATE_HEAD = "编号,品名,分类,规格,来源,进价,售价,处理价,保质期,条码,供货商"
+TEMPLATE_HEAD = "编号,品名,品类,规格,来源,进价,售价,临期价,保质期,条码,供货商"
 
 
 def _norm(s: str) -> str:
@@ -60,7 +60,7 @@ def _source(s, category):
     if v in ("进货", "采购", "外购", "配送"):
         return "进货"
     if not v:
-        return "自制" if category in ("烘焙", "饮品") else "进货"
+        return "自制" if category in ("面包", "烘焙", "饼干", "饮品") else "进货"
     return None
 
 
@@ -158,7 +158,7 @@ def add_one(name, category, cost, price, shelf, spec="", source="",
     if not name:
         raise ValueError("品名不能为空")
     if not category:
-        raise ValueError("分类不能为空")
+        raise ValueError("品类不能为空")
     if conn.execute("SELECT 1 FROM sku WHERE name=?", (name,)).fetchone():
         raise ValueError(f"已有同名商品：{name}，请换个名字或直接改它的档案")
 

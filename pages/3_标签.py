@@ -1,5 +1,10 @@
 # -*- coding: utf-8 -*-
-"""标签打印：按品类选款、核对标签上的全部信息、填当日数量、出 PDF。"""
+"""打印标签：工作单模式。
+
+工作单＝本次要打哪些款、各打几枚、按什么价。可以从商品清单里挑一款加进来，
+也可以上传一份清单；行内售价和枚数都能直接改，不想要的删掉即可。
+商品档案仍是全集，工作单只是它的一次取用。
+"""
 import datetime
 import json
 import sys
@@ -35,91 +40,180 @@ if not rows:
     st.info("商品清单为空，先去设置页建档。")
     st.stop()
 
+by_id = {r["sku_id"]: r for r in rows}
+last = api.label_plan()
+ver = int(st.session_state.get("label_ver", 0))
+
+
+def seed_all():
+    """新建工作单：只取昨天打过的款与数量，没打过就是空的，避免误打一大批。"""
+    wo = {}
+    for r in rows:
+        q = int(last.get(r["sku_id"], 0))
+        if q > 0:
+            wo[r["sku_id"]] = {"qty": q, "price": float(r["price"])}
+    return wo
+
+
+if "label_wo" not in st.session_state:
+    st.session_state["label_wo"] = seed_all()
+wo = {k: v for k, v in st.session_state["label_wo"].items() if k in by_id}
+
+# ---------------------------------------------------------------- 纸张与日期
 cats = sorted({r["category"] for r in rows})
-c0, c1, c2 = st.columns([2, 1.4, 2])
-sel = c0.multiselect("品类", cats, default=cats)
-made = c1.date_input("生产日期", value=datetime.date.today())
-paper_name = c2.selectbox("纸张", list(labels.PAPERS.keys()),
+c1, c2, c3 = st.columns([2, 1.4, 2])
+paper_name = c1.selectbox("纸张", list(labels.PAPERS.keys()),
                           index=list(labels.PAPERS).index(labels.DEFAULT_PAPER))
+made = c2.date_input("生产日期", value=datetime.date.today())
+show = c3.multiselect("只看这些品类", cats, default=cats)
 cfg = labels.paper(paper_name)
 per = cfg["cols"] * cfg["rows"]
 st.caption(f"每枚 {cfg['cell_w']}×{cfg['cell_h']} 毫米，一页 {cfg['cols']}×{cfg['rows']}"
            f"＝{per} 枚")
 
-last = api.label_plan()
-base = [r for r in rows if r["category"] in sel]
-if not base:
-    st.info("该品类下没有商品。")
+# ---------------------------------------------------------------- 加一款
+with st.expander("添加到工作单", expanded=not wo):
+    names = {f"{r['sku_id']}　{r['name']}" + (f"（{r['spec']}）" if r["spec"] else ""): r
+             for r in rows}
+    a, b, c, d = st.columns([2.2, 0.9, 0.9, 0.8])
+    pick = a.selectbox("商品", list(names.keys()), label_visibility="collapsed")
+    src = names[pick]
+    qty0 = b.number_input("枚数", 1, 200, 1, label_visibility="collapsed")
+    price0 = c.number_input("售价", 0.01, 999.0, float(src["price"]), 0.01,
+                            format="%.2f", label_visibility="collapsed")
+    if d.button("加入", width="stretch"):
+        wo[src["sku_id"]] = {"qty": int(qty0), "price": float(price0)}
+        st.session_state["label_wo"] = wo
+        st.session_state["label_ver"] = ver + 1
+        st.rerun()
+
+# ---------------------------------------------------------------- 导入一份清单
+with st.expander("从文件导入清单", expanded=False):
+    st.caption("表头至少要有「商品」与「枚数」，可加「售价」；商品写编号或品名都认。")
+    up = st.file_uploader("上传清单 CSV", type=["csv", "txt"], key="wo_up")
+    if up is not None:
+        try:
+            parsed = api.import_read(up.read())
+        except Exception as e:
+            st.error(f"文件读取失败：{e}")
+        else:
+            headers, body = parsed["headers"], parsed["rows"]
+            guess = parsed["guess"]
+            if "sku" not in guess or "qty" not in guess:
+                st.error("表头至少要有「商品」和「枚数」两列")
+            else:
+                name2id = {r["name"]: r for r in rows}
+                added, miss = 0, []
+                for r in body:
+                    key = (r[guess["sku"]] or "").strip()
+                    if not key:
+                        continue
+                    src = by_id.get(key) or name2id.get(key)
+                    if src is None:
+                        miss.append(key)
+                        continue
+                    try:
+                        n = int(float((r[guess["qty"]] or "0").strip()))
+                    except ValueError:
+                        continue
+                    if n <= 0:
+                        continue
+                    p = float(src["price"])
+                    if "price" in guess:
+                        raw_p = (r[guess["price"]] or "").strip()
+                        if raw_p:
+                            try:
+                                p = float(raw_p.replace("¥", "").replace("￥", ""))
+                            except ValueError:
+                                pass
+                    wo[src["sku_id"]] = {"qty": n, "price": p}
+                    added += 1
+                if miss:
+                    st.warning("没在档案里找到：" + "、".join(miss[:8]))
+                if added:
+                    st.session_state["label_wo"] = wo
+                    st.session_state["label_ver"] = ver + 1
+                    st.success(f"已加入 {added} 款")
+                    st.rerun()
+
+# ---------------------------------------------------------------- 工作单
+if not wo:
+    st.info("工作单是空的，先添加一款，或从文件导入清单。")
     st.stop()
 
-ver = int(st.session_state.get("label_ver", 0))
-mode = st.session_state.get("label_mode", "last")
+st.subheader("本次要打的款")
 b1, b2, b3 = st.columns([1, 1, 3])
-if b1.button("数量沿用上次", width="stretch"):
-    st.session_state["label_mode"] = "last"
+if b1.button("沿用上次数量", width="stretch"):
+    st.session_state["label_wo"] = seed_all()
     st.session_state["label_ver"] = ver + 1
+    st.rerun()
 if b2.button("全部清零", width="stretch"):
-    st.session_state["label_mode"] = "zero"
+    st.session_state["label_wo"] = {k: {"qty": 0, "price": v["price"]}
+                                    for k, v in wo.items()}
     st.session_state["label_ver"] = ver + 1
-
-
-def seed(r):
-    prev = int(last.get(r["sku_id"], 0))
-    if mode == "zero":
-        return 0
-    return prev or int(round(float(r.get("mu") or 0)))
-
+    st.rerun()
 
 frame = pd.DataFrame([{
-    "商品": r["name"],
-    "品类": r["category"],
-    "规格": r["spec"] or "",
-    "售价": float(r["price"]),
-    "条码": r["barcode"] or "",
-    "保质期": int(r["shelf_life_days"]),
-    "到期日": (made + datetime.timedelta(days=int(r["shelf_life_days"]))).isoformat(),
-    "上次": int(last.get(r["sku_id"], 0)),
-    "本次": seed(r),
-    "_id": r["sku_id"],
-} for r in base])
+    "商品": by_id[k]["name"],
+    "品类": by_id[k]["category"],
+    "规格": by_id[k]["spec"] or "",
+    "售价": float(v["price"]),
+    "枚数": int(v["qty"]),
+    "删除": False,
+    "_id": k,
+} for k, v in wo.items() if by_id[k]["category"] in show])
+
+if frame.empty:
+    st.info("当前筛选下没有要打的款，换个品类筛选。")
+    st.stop()
 
 edited = st.data_editor(
-    frame, hide_index=True, width="stretch",
+    frame, hide_index=True, width="stretch", key=f"label_editor_{ver}",
     column_config={
         "商品": st.column_config.TextColumn(disabled=True, width="medium"),
         "品类": st.column_config.TextColumn(disabled=True, width="small"),
         "规格": st.column_config.TextColumn(disabled=True, width="small"),
-        "售价": st.column_config.NumberColumn(disabled=True, format="%.2f", width="small"),
-        "条码": st.column_config.TextColumn(disabled=True, width="small"),
-        "保质期": st.column_config.NumberColumn(disabled=True, width="small"),
-        "到期日": st.column_config.TextColumn(disabled=True, width="small"),
-        "上次": st.column_config.NumberColumn(disabled=True, width="small"),
-        "本次": st.column_config.NumberColumn(min_value=0, max_value=200, step=1, width="small"),
+        "售价": st.column_config.NumberColumn(min_value=0.0, max_value=999.0,
+                                             step=0.01, format="%.2f", width="small"),
+        "枚数": st.column_config.NumberColumn(min_value=0, max_value=200, step=1, width="small"),
+        "删除": st.column_config.CheckboxColumn(width="small"),
         "_id": None,
     },
-    key=f"label_editor_{ver}",
 )
 
-qty = pd.to_numeric(edited["本次"], errors="coerce").fillna(0).round().astype(int)
-edited = edited.assign(本次=qty)
+gone = [r["_id"] for _, r in edited.iterrows() if bool(r["删除"])]
+if gone:
+    for k in gone:
+        wo.pop(k, None)
+    st.session_state["label_wo"] = wo
+    st.session_state["label_ver"] = ver + 1
+    st.rerun()
+
+for _, r in edited.iterrows():
+    wo[r["_id"]] = {"qty": int(r["枚数"] or 0), "price": float(r["售价"])}
+st.session_state["label_wo"] = wo
+
+qty = pd.to_numeric(edited["枚数"], errors="coerce").fillna(0).round().astype(int)
 total = int(qty.sum())
 kinds = int((qty > 0).sum())
 skip = len(edited) - kinds
 pages = max(1, (total + per - 1) // per)
 st.caption(f"{kinds} 款 · {total} 枚　约 {pages} 页（每页 {per} 枚）"
            + (f"　另有 {skip} 款不打" if skip else ""))
+amount = sum(int(r["枚数"]) * float(r["售价"]) for _, r in edited.iterrows() if int(r["枚数"]) > 0)
+st.caption(f"这批标签面值合计 ¥{amount:,.2f}（按工作单售价，不是档案价）")
 
 if st.button("生成标签", type="primary", disabled=total == 0):
-    plan = {r["_id"]: int(r["本次"]) for _, r in edited.iterrows() if int(r["本次"]) > 0}
+    plan = {r["_id"]: int(r["枚数"]) for _, r in edited.iterrows() if int(r["枚数"]) > 0}
     api.save_label_plan(plan)
     items = []
     for _, r in edited.iterrows():
-        n = int(r["本次"])
+        n = int(r["枚数"])
         if n <= 0:
             continue
-        src = next(x for x in base if x["sku_id"] == r["_id"])
+        src = by_id[r["_id"]]
         expire = made + datetime.timedelta(days=int(src["shelf_life_days"]))
-        items += [{"name": src["name"], "price": float(src["price"]),
+        items += [{"name": src["name"], "price": float(r["售价"]),
                    "barcode": src["barcode"], "shelf": int(src["shelf_life_days"]),
                    "expire": expire.isoformat()} for _ in range(n)]
     png, pdf = render(json.dumps(items, ensure_ascii=False), paper_name)

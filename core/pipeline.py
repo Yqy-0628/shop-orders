@@ -20,7 +20,11 @@ TREND_WIN = 14
 
 
 def load_daily(conn, sku_id: str) -> pd.DataFrame:
-    """每个 SKU 的日序列：销量 + 当天是否售罄、几点售罄。"""
+    """每个 SKU 的日序列：销量 + 当天是否售罄、几点售罄 + 当天被询价几件。
+
+    询价（lost_sale）是「想买但没货」的实录，不是销量。它只进需求序列，
+    不改变库存，用来把被压住的需求拉回来，避免把缺货当成没需求。
+    """
     sql = """
         SELECT s.day,
                s.weekday,
@@ -34,8 +38,19 @@ def load_daily(conn, sku_id: str) -> pd.DataFrame:
         ORDER BY s.day
     """
     df = pd.read_sql_query(sql, conn, params=(sku_id,))
-    if df.empty:
+    lost = pd.read_sql_query(
+        "SELECT day, SUM(qty) AS lost FROM lost_sale "
+        "WHERE sku_id = ? GROUP BY day", conn, params=(sku_id,))
+    if df.empty and lost.empty:
         return df
+    if not lost.empty:
+        lost["lost"] = lost["lost"].clip(lower=0)
+        df = df.merge(lost, on="day", how="outer")
+        df["day"] = pd.to_datetime(df["day"]).dt.strftime("%Y-%m-%d")
+        df["weekday"] = pd.to_datetime(df["day"]).dt.weekday
+        df = df.sort_values("day").reset_index(drop=True)
+    df["sold"] = df["sold"].fillna(0)
+    df["lost"] = df.get("lost", pd.Series(0, index=df.index)).fillna(0)
     df["so_hour"] = df["so_hour"].fillna(CLOSE_H)
     df["soldout"] = df["so_hour"] < CLOSE_H
     return df
@@ -57,11 +72,17 @@ def hourly_rate(conn, sku_id: str) -> float:
 
 
 def fill_demand(df: pd.DataFrame, rate: float) -> pd.DataFrame:
-    """把售罄那天的需求补回来。没售罄的日子，销量就是需求。"""
+    """把售罄那天的需求补回来。没售罄的日子，销量就是需求。
+
+    售罄日有两种证据：按小时率算的「应卖没卖」（估算），和收银台记的
+    询价（实录）。取两者较大的，既避免重复计，也让实录能纠偏估算。
+    """
     df = df.copy()
     missing_h = np.where(df["soldout"], CLOSE_H - df["so_hour"], 0)
     df["missing_h"] = missing_h
-    df["demand"] = df["sold"] + missing_h * rate
+    est = missing_h * rate
+    lost = df["lost"] if "lost" in df.columns else 0
+    df["demand"] = df["sold"] + np.maximum(est, lost)
     return df
 
 

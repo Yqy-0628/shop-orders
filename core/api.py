@@ -16,6 +16,7 @@ from datetime import date as _date, datetime, timedelta
 import json
 
 from . import connect, metrics, pipeline, review, rules, importer, auth, catalog
+from . import hours
 from .hours import OPEN_H, CLOSE_H
 
 
@@ -196,9 +197,10 @@ def record_waste(sku_id: str, qty: int, day: str | None = None) -> dict:
     return {"ok": True, "sku_id": sku_id, "day": day, "qty": -abs(qty)}
 
 
-def record_soldout(sku_id: str, hour: int, day: str | None = None) -> dict:
-    """卖光了，点一下。hour 用 24 小时制。同一天重复点会覆盖。"""
+def record_soldout(sku_id: str, hour: int | None = None, day: str | None = None) -> dict:
+    """卖光了，点一下。hour 不传就取当前北京时间；同一天重复点会覆盖。"""
     day = _today(day)
+    hour = hours.now_hour() if hour is None else int(hour)
     conn = connect()
     conn.execute("DELETE FROM stockout_mark WHERE sku_id=? AND day=?", (sku_id, day))
     conn.execute(
@@ -206,6 +208,60 @@ def record_soldout(sku_id: str, hour: int, day: str | None = None) -> dict:
         (sku_id, day, int(hour), CLOSE_H))
     conn.commit()
     return {"ok": True, "sku_id": sku_id, "day": day, "hour": hour}
+
+
+def record_inquiry(sku_id: str, qty: int = 1, hour: int | None = None,
+                   day: str | None = None) -> dict:
+    """记一次「有人来问，但没货」。qty 传 -1 表示记错了，撤回一笔。
+
+    这不是销量：不进 sales、不动库存，只作为被压住的需求进需求序列。
+    """
+    day = _today(day)
+    conn = connect()
+    if conn.execute("SELECT 1 FROM sku WHERE sku_id=?", (sku_id,)).fetchone() is None:
+        raise KeyError(f"没有这个商品: {sku_id}")
+    q = int(qty)
+    if q == 0:
+        raise ValueError("件数不能为 0")
+    h = hours.now_hour() if hour is None else max(OPEN_H, min(CLOSE_H - 1, int(hour)))
+    cur = conn.execute(
+        "SELECT COALESCE(SUM(qty),0) FROM lost_sale WHERE sku_id=? AND day=?",
+        (sku_id, day)).fetchone()[0]
+    cur = max(0, int(cur))
+    if q < 0:
+        q = -min(cur, -q)          # 撤回只撤到 0，不写负值
+        if q == 0:
+            return {"ok": True, "sku_id": sku_id, "day": day, "qty": 0, "total": 0}
+    conn.execute(
+        "INSERT INTO lost_sale (sku_id, day, hour, qty) VALUES (?,?,?,?)",
+        (sku_id, day, h, q))
+    conn.commit()
+    total = conn.execute(
+        "SELECT COALESCE(SUM(qty),0) FROM lost_sale WHERE sku_id=? AND day=?",
+        (sku_id, day)).fetchone()[0]
+    return {"ok": True, "sku_id": sku_id, "day": day, "qty": q, "total": max(0, int(total))}
+
+
+def inquiry_totals(day: str | None = None) -> list[dict]:
+    """当天各款被询价（想买没货）的件数与金额，按件数从多到少。"""
+    day = _today(day)
+    rows = connect().execute(
+        "SELECT l.sku_id, k.name, k.category, k.price, SUM(l.qty) AS qty "
+        "FROM lost_sale l JOIN sku k ON k.sku_id = l.sku_id "
+        "WHERE l.day = ? GROUP BY l.sku_id HAVING SUM(l.qty) > 0 "
+        "ORDER BY qty DESC", (day,)).fetchall()
+    return [{"sku_id": r["sku_id"], "name": r["name"], "category": r["category"],
+             "qty": int(r["qty"]), "amount": round(r["qty"] * r["price"], 2)}
+            for r in rows]
+
+
+def inquiry_of(sku_id: str, day: str | None = None) -> int:
+    """某款当天累计询价件数，收银页显示用。"""
+    day = _today(day)
+    v = connect().execute(
+        "SELECT COALESCE(SUM(qty),0) FROM lost_sale WHERE sku_id=? AND day=?",
+        (sku_id, day)).fetchone()[0]
+    return max(0, int(v))
 
 
 def record_sale(sku_id: str, qty: int, hour: int | None = None,
@@ -220,7 +276,7 @@ def record_sale(sku_id: str, qty: int, hour: int | None = None,
     if row is None:
         raise KeyError(f"没有这个商品: {sku_id}")
 
-    h = max(OPEN_H, min(CLOSE_H - 1, int(hour or 15)))
+    h = max(OPEN_H, min(CLOSE_H - 1, int(hour if hour is not None else hours.now_hour())))
     wd = datetime.strptime(day, "%Y-%m-%d").weekday()
     conn.execute(
         "INSERT INTO sales (sku_id, day, hour, weekday, qty, unit_price) "
@@ -420,7 +476,7 @@ def checkout(cart: list, hour: int | None = None, day: str | None = None) -> dic
     """
     day = _today(day)
     conn = connect()
-    h = max(OPEN_H, min(CLOSE_H - 1, int(hour or datetime.now().hour)))
+    h = max(OPEN_H, min(CLOSE_H - 1, int(hour if hour is not None else hours.now_hour())))
     wd = datetime.strptime(day, "%Y-%m-%d").weekday()
     amount = 0.0
     items = 0

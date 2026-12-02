@@ -87,6 +87,20 @@ st.dataframe(
       "进货件数": c["in_qty"]} for c in cats],
     width="stretch", hide_index=True)
 
+# ---------------------------------------------------------------- 询价流失
+st.divider()
+st.subheader("询价流失")
+inq = api.inquiry_totals()
+if inq:
+    st.dataframe(
+        [{"编号": x["sku_id"], "品名": x["name"], "品类": x["category"],
+          "询价件数": x["qty"], "约损失": f"¥{x['amount']:,.2f}"} for x in inq],
+        width="stretch", hide_index=True)
+    st.caption(f"当日合计 {sum(x['qty'] for x in inq)} 件，约 ¥{sum(x['amount'] for x in inq):,.2f}。"
+               "这部分需求已计入预测，不是漏记。")
+else:
+    st.caption("当日没有询价记录。货架空了以后，收银台点「＋1 有人问」即可记下被压住的需求。")
+
 # ---------------------------------------------------------------- 次日误差归因
 st.divider()
 st.subheader("次日误差归因")

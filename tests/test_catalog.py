@@ -102,8 +102,8 @@ class TestCatalog(Case):
 
 class TestAddOne(Case):
     def test_add_auto_numbers_and_reject(self):
-        res = api.add_sku("海盐牛角包", "烘焙", 6, 13, 1, spec="海盐", source="自制")
-        self.assertTrue(res["sku_id"].startswith("烘焙"))
+        res = api.add_sku("海盐牛角包", "面包", 6, 13, 1, spec="海盐", source="自制")
+        self.assertTrue(res["sku_id"].startswith("面包"))
         self.assertTrue(res["barcode"].startswith("SH2"))
         row = self.conn.execute(
             "SELECT name, mu, sigma, source, spec FROM sku WHERE sku_id=?",
@@ -123,6 +123,23 @@ class TestAddOne(Case):
         res = api.add_sku("冰乳酪", "冷藏", 8, 16, 3, source="进货", supplier="冷链")
         self.assertEqual(res["sku_id"], "冷藏01")
         self.assertTrue(res["barcode"].startswith("SH"))
+
+    def test_template_header_uses_shop_words(self):
+        head = api.catalog_template().decode("utf-8-sig").splitlines()[0]
+        self.assertIn("品类", head)
+        self.assertIn("临期价", head)
+        self.assertNotIn("处理价", head)
+
+    def test_source_accepts_wugou_and_rejects_other(self):
+        sid = "面包01" if self.conn.execute(
+            "SELECT 1 FROM sku WHERE sku_id='面包01'").fetchone() else None
+        sku = sid or self.conn.execute(
+            "SELECT sku_id FROM sku ORDER BY sku_id LIMIT 1").fetchone()[0]
+        api.set_sku_meta(sku, "进货", None, "测试供货商")
+        row = self.conn.execute("SELECT source FROM sku WHERE sku_id=?", (sku,)).fetchone()
+        self.assertEqual(row[0], "进货")
+        with self.assertRaises(ValueError):
+            api.set_sku_meta(sku, "外购", None, None)
 
 
 class TestOrder(Case):
