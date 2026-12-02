@@ -1,9 +1,8 @@
 # -*- coding: utf-8 -*-
 """打印标签：工作单模式。
 
-工作单＝本次要打哪些款、正价几枚、处理价几枚、各按什么价。可以从商品清单里挑一款加进来，
-也可以上传一份清单；行内售价、处理价和两种枚数都能直接改，不想要的删掉即可。
-商品档案仍是全集，工作单只是它的一次取用。
+工作单就是整张商品清单，直接填「正价枚数 / 处理枚数」；填 0 的这次不打印，不删行。
+两档价都能改，处理价默认取档案临期价，打出来带红色「临期特价」。
 """
 import datetime
 import json
@@ -68,6 +67,9 @@ def seed_all(only_last=False):
 if "label_wo" not in st.session_state:
     st.session_state["label_wo"] = seed_all()
 wo = {k: v for k, v in st.session_state["label_wo"].items() if k in by_id}
+for r in rows:                   # 档案新增的款，补进来先填 0 枚
+    wo.setdefault(r["sku_id"], {"qty": 0, "price": float(r["price"]),
+                                "deal_qty": 0, "deal_price": deal_price_of(r)})
 for k, v in wo.items():          # 老会话里可能只有 qty/price，补齐两档价
     v.setdefault("deal_qty", 0)
     v.setdefault("deal_price", deal_price_of(by_id[k]))
@@ -84,120 +86,31 @@ per = cfg["cols"] * cfg["rows"]
 st.caption(f"每枚 {cfg['cell_w']}×{cfg['cell_h']} 毫米，一页 {cfg['cols']}×{cfg['rows']}"
            f"＝{per} 枚")
 
-# ---------------------------------------------------------------- 加一款
-with st.expander("添加到工作单", expanded=not wo):
-    names = {f"{r['sku_id']}　{r['name']}" + (f"（{r['spec']}）" if r["spec"] else ""): r
-             for r in rows}
-    a, b, c, d = st.columns([2.2, 0.9, 0.9, 0.8])
-    pick = a.selectbox("商品", list(names.keys()), label_visibility="collapsed")
-    src = names[pick]
-    qty0 = b.number_input("枚数", 0, 200, 1, label_visibility="collapsed")
-    price0 = c.number_input("售价", 0.01, 999.0, float(src["price"]), 0.01,
-                            format="%.2f", label_visibility="collapsed")
-    if d.button("加入", width="stretch"):
-        wo[src["sku_id"]] = {"qty": int(qty0), "price": float(price0),
-                             "deal_qty": 0, "deal_price": deal_price_of(src)}
-        st.session_state["label_wo"] = wo
-        st.session_state["label_ver"] = ver + 1
-        st.rerun()
-    st.caption("要打临期处理价的标，加入后在下面表格里填「处理枚数」（处理价默认取档案临期价，可改）；"
-               "同一款可以正价、处理价各打几枚。")
-
-# ---------------------------------------------------------------- 导入一份清单
-with st.expander("从文件导入清单", expanded=False):
-    st.caption("表头至少要有「商品」与「枚数」，可加「售价」；商品写编号或品名都认。"
-               "导入的枚数算正价标，处理价标在表格里另填。")
-    up = st.file_uploader("上传清单 CSV", type=["csv", "txt"], key="wo_up")
-    if up is not None:
-        try:
-            parsed = api.import_read(up.read())
-        except Exception as e:
-            st.error(f"文件读取失败：{e}")
-        else:
-            headers, body = parsed["headers"], parsed["rows"]
-            guess = parsed["guess"]
-            if "sku" not in guess or "qty" not in guess:
-                st.error("表头至少要有「商品」和「枚数」两列")
-            else:
-                name2id = {r["name"]: r for r in rows}
-                full = {r["sku_id"]: {"qty": 0, "price": float(r["price"]),
-                                       "deal_qty": 0, "deal_price": deal_price_of(r)}
-                        for r in rows}
-                added, miss = 0, []
-                for r in body:
-                    key = (r[guess["sku"]] or "").strip()
-                    if not key:
-                        continue
-                    src = by_id.get(key) or name2id.get(key)
-                    if src is None:
-                        miss.append(key)
-                        continue
-                    try:
-                        n = int(float((r[guess["qty"]] or "0").strip()))
-                    except ValueError:
-                        continue
-                    if n <= 0:
-                        continue
-                    p = float(src["price"])
-                    if "price" in guess:
-                        raw_p = (r[guess["price"]] or "").strip()
-                        if raw_p:
-                            try:
-                                p = float(raw_p.replace("¥", "").replace("￥", ""))
-                            except ValueError:
-                                pass
-                    full[src["sku_id"]]["qty"] = n
-                    full[src["sku_id"]]["price"] = p
-                    added += 1
-                if miss:
-                    st.warning("没在档案里找到：" + "、".join(miss[:8]))
-                if added:
-                    st.session_state["label_wo"] = full
-                    st.session_state["label_ver"] = ver + 1
-                    st.success(f"清单已导入：{added} 款有枚数，其余保留在表里等 0 枚")
-                    st.rerun()
-
 # ---------------------------------------------------------------- 工作单
 if not wo:
-    st.info("工作单是空的，先添加一款，或从文件导入清单。")
+    st.info("商品清单为空，先去设置页建档。")
     st.stop()
 
 st.subheader("本次要打的款")
-st.caption("全部商品都在这儿；两种枚数都填 0 就是这次不打，不用删。"
-           "「处理枚数」打出来的是带红色「临期特价」的标，处理价默认取档案临期价。"
-           "删掉的可以撤销，档案本身不会被删。")
-b1, b2, b3, b4 = st.columns(4)
-if b1.button("重置为全部商品", width="stretch"):
-    st.session_state["label_wo"] = seed_all()
-    st.session_state["label_ver"] = ver + 1
-    st.rerun()
-if b2.button("沿用上次数量", width="stretch"):
+st.caption("商品清单里的全部款都在这儿，直接填枚数；两种枚数都填 0 就是这次不打，不用删行。"
+           "「处理枚数」打出来的是带红色「临期特价」的标，处理价默认取档案临期价。")
+b1, b2, b3 = st.columns(3)
+if b1.button("沿用上次数量", width="stretch"):
     st.session_state["label_wo"] = seed_all(only_last=True)
     st.session_state["label_ver"] = ver + 1
     st.rerun()
-if b3.button("每款 1 枚", width="stretch"):
+if b2.button("每款 1 枚", width="stretch"):
     st.session_state["label_wo"] = {k: {"qty": 1, "price": v["price"], "deal_qty": 0,
                                         "deal_price": v["deal_price"]}
                                     for k, v in wo.items()}
     st.session_state["label_ver"] = ver + 1
     st.rerun()
-if b4.button("全部清零", width="stretch"):
+if b3.button("全部清零", width="stretch"):
     st.session_state["label_wo"] = {k: {"qty": 0, "price": v["price"], "deal_qty": 0,
                                         "deal_price": v["deal_price"]}
                                     for k, v in wo.items()}
     st.session_state["label_ver"] = ver + 1
     st.rerun()
-
-undo = st.session_state.get("label_undo") or []
-if undo:
-    if st.button(f"撤销删除（放回 {len(undo)} 款）", type="secondary"):
-        for k, v in undo:
-            if k in by_id:
-                wo[k] = v
-        st.session_state["label_wo"] = wo
-        st.session_state["label_undo"] = []
-        st.session_state["label_ver"] = ver + 1
-        st.rerun()
 
 frame = pd.DataFrame([{
     "商品": by_id[k]["name"],
@@ -207,7 +120,6 @@ frame = pd.DataFrame([{
     "售价": float(v["price"]),
     "处理枚数": int(v.get("deal_qty", 0)),
     "处理价": float(v.get("deal_price", deal_price_of(by_id[k]))),
-    "删除": False,
     "_id": k,
 } for k, v in wo.items() if by_id[k]["category"] in show])
 
@@ -229,19 +141,9 @@ edited = st.data_editor(
                                                help="默认取档案里的临期价"),
         "处理枚数": st.column_config.NumberColumn(min_value=0, max_value=200, step=1, width="small",
                                                  help="要贴「临期特价」标签的枚数；0 就是不贴"),
-        "删除": st.column_config.CheckboxColumn(width="small"),
         "_id": None,
     },
 )
-
-gone = [r["_id"] for _, r in edited.iterrows() if bool(r["删除"])]
-if gone:
-    st.session_state["label_undo"] = [(k, dict(wo[k])) for k in gone if k in wo]
-    for k in gone:
-        wo.pop(k, None)
-    st.session_state["label_wo"] = wo
-    st.session_state["label_ver"] = ver + 1
-    st.rerun()
 
 for _, r in edited.iterrows():
     wo[r["_id"]] = {"qty": int(r["正价枚数"] or 0), "price": float(r["售价"]),

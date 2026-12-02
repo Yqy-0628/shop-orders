@@ -189,8 +189,9 @@ if owner:
         st.caption(f"上一次确认：{max(v['ts'] for v in done.values())}"
                    f"（{len(done)} 款）")
 
-# ---------------------------------------------------------------- 单据输出
-st.subheader("单据输出")
+# ---------------------------------------------------------------- 订货单
+st.subheader("订货单（导出给采购 / 后厨）")
+st.caption("确认的实订量按供货商拆成外购采购单，自制品并成一张生产计划；导出 CSV，系统不对接供应商下单。")
 confirmed = {x["sku_id"]: int(r["实订"] or 0) for _, r in edited.iterrows()}
 items = [dict(x, qty=confirmed[x["sku_id"]]) for x in plan if confirmed.get(x["sku_id"], 0) > 0]
 if not items:
