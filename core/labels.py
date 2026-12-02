@@ -3,6 +3,7 @@
 
 尺寸按毫米给，内部按 dpi 换算像素，保证打印出来是真实尺寸。
 纸张规格按常见不干胶排版给出，换纸只改预设，不动版式比例。
+同一款可以同时打正价标与处理价标：处理价标带红色「临期特价」字样。
 """
 import io
 from pathlib import Path
@@ -113,8 +114,17 @@ def _draw_page(items, cfg, dpi):
         draw.text((x0 + w - p - pw, ty + _mm(0.2, dpi)), price_text,
                   font=f_price, fill=(0, 0, 0))
 
-        sub = "保质 %d 天　到期 %s" % (item["shelf"], item["expire"])
-        draw.text((tx, y0 + _mm(sub_y, dpi)), sub, font=f_small, fill=(70, 70, 70))
+        sub_y_px = y0 + _mm(sub_y, dpi)
+        tag = item.get("tag") or ""
+        if tag:
+            # 处理价标签：红色小字标明，后面只留到期日，避免和正价标混
+            draw.text((tx, sub_y_px), tag, font=f_small, fill=(190, 40, 40))
+            tw = draw.textlength(tag, font=f_small)
+            draw.text((tx + tw, sub_y_px), "　到期 %s" % item["expire"],
+                      font=f_small, fill=(70, 70, 70))
+        else:
+            sub = "保质 %d 天　到期 %s" % (item["shelf"], item["expire"])
+            draw.text((tx, sub_y_px), sub, font=f_small, fill=(70, 70, 70))
 
         bar_w = w - 2 * p
         bar = _barcode_image(item["barcode"], bar_w, _mm(bar_h_mm, dpi))

@@ -74,6 +74,9 @@ with c3:
         st.rerun()
 with c4:
     st.caption(f"本单 {sum(cart.values())} 件" + ("" if cart else "　未结账"))
+st.caption("加入本单＝把扫到的码放进这一单待结账；挂单＝顾客还没付、先把这单存着，回头能取回；"
+           "清空本单＝这一单整个不要了；表格里的「移出」＝只拿掉某一款。"
+           "结完账发现扫错了，用小票旁的「作废这一单」把刚写的销售删掉。")
 
 holds = st.session_state.get("pos_holds") or []
 if holds:
@@ -110,7 +113,7 @@ if cart:
                                   label_visibility="collapsed")
         use_deal = c4.checkbox(f"临期 ¥{salv:.2f}", key=f"cd_{sku_id}",
                                value=bool(deal.get(sku_id)))
-        if c5.button("删除", key=f"rm_{sku_id}", width="stretch"):
+        if c5.button("移出", key=f"rm_{sku_id}", width="stretch"):
             remove = sku_id
         unit = salv if use_deal else price
         total += int(new_qty) * unit
