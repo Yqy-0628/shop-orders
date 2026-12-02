@@ -72,7 +72,7 @@ done = decisions(target)
 ready = readiness()
 
 st.title("订货决策")
-st.caption(f"决策基准日 {base}（当日营业结束后）　目标到货日 {target}　"
+st.caption(f"决策基准日 {base}（营业结束后）　目标到货日 {target}　"
            f"{ui.ROLE_CN[user['role']]}")
 
 # ---------------------------------------------------------------- 概览
@@ -91,14 +91,11 @@ if ready["mode"] != "full":
 issues = data_issues()
 if issues:
     st.subheader(f"异常事项　{len(issues)} 项")
-    st.caption("以下数据问题会影响需求预测，请在确认订货前处理。")
     for it in issues:
-        st.markdown(f"**{it['name']}**　{it['message']}")
-        st.caption(f"处理建议：{it['fix_hint']}")
+        st.markdown(f"**{it['name']}**　{it['message']}　{it['fix_hint']}")
 
 # ---------------------------------------------------------------- 需求预测与订货确认
 st.subheader("需求预测与订货确认")
-st.caption("每行一款：预测需求量、90% 区间、三档候选量，最后一列是实订量（默认取推荐值，可直接改）。")
 
 view = []
 for x in plan:
@@ -139,7 +136,6 @@ else:
     edited = pd.DataFrame(view)
     st.dataframe(edited.drop(columns=["建议订货量"]), width="stretch", hide_index=True,
                  height=460)
-    st.caption("店员仅可查看预测与确认结果，订货决策由店主执行。")
 
 qty = pd.to_numeric(edited["实订量"], errors="coerce").fillna(0).round().astype(int)
 total_qty = int(qty.sum())
@@ -180,13 +176,9 @@ if owner:
         st.rerun()
     if blocked:
         st.warning("还有数据异常没处理，先处理完再确认订货。")
-    if done:
-        st.caption(f"上一次确认：{max(v['ts'] for v in done.values())}"
-                   f"（{len(done)} 款）")
 
 # ---------------------------------------------------------------- 订货单
-st.subheader("订货单（导出给采购 / 后厨）")
-st.caption("确认的实订量按供货商拆成外购采购单，自制品并成一张生产计划；导出 CSV，系统不对接供应商下单。")
+st.subheader("订货单")
 confirmed = {x["sku_id"]: int(r["实订量"] or 0) for _, r in edited.iterrows()}
 items = [dict(x, qty=confirmed[x["sku_id"]]) for x in plan if confirmed.get(x["sku_id"], 0) > 0]
 if not items:
@@ -215,14 +207,3 @@ else:
         st.dataframe(df, hide_index=True, width="stretch")
         st.download_button("导出生产计划", df.to_csv(index=False).encode("utf-8-sig"),
                            f"生产计划_{target}.csv", "text/csv")
-
-# ---------------------------------------------------------------- 决策留痕
-with st.expander("决策留痕（本目标日已确认）"):
-    if done:
-        st.dataframe([{"编号": k, "实订量": v["qty"], "建议量": v["suggested"],
-                       "确认说明": v["reason"] or "采用建议值", "操作人": v["user"], "时间": v["ts"]}
-                      for k, v in sorted(done.items())],
-                     hide_index=True, width="stretch")
-    else:
-        st.caption("还没有确认记录。")
-    st.caption("确认后写进 decision_log；第二天实卖回灌，误差归因在经营分析页。")

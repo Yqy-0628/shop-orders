@@ -83,8 +83,6 @@ made = c2.date_input("生产日期", value=datetime.date.today())
 show = c3.multiselect("只看这些品类", cats, default=cats)
 cfg = labels.paper(paper_name)
 per = cfg["cols"] * cfg["rows"]
-st.caption(f"每枚 {cfg['cell_w']}×{cfg['cell_h']} 毫米，一页 {cfg['cols']}×{cfg['rows']}"
-           f"＝{per} 枚")
 
 # ---------------------------------------------------------------- 工作单
 if not wo:
@@ -92,8 +90,6 @@ if not wo:
     st.stop()
 
 st.subheader("标签工作单")
-st.caption("工作单包含全部商品，直接填写两类标签枚数；两类均为 0 表示本次不打印，无需删除行。"
-           "「处理枚数」生成带红色「临期特价」标识的价签，处理价默认取档案临期价。")
 b1, b2, b3 = st.columns(3)
 if b1.button("沿用上次枚数", width="stretch"):
     st.session_state["label_wo"] = seed_all(only_last=True)
@@ -156,13 +152,13 @@ total = int(qty.sum()) + int(dqty.sum())
 kinds = int(((qty + dqty) > 0).sum())
 skip = len(edited) - kinds
 pages = max(1, (total + per - 1) // per)
-st.caption(f"{kinds} 款 · {total} 枚（正价 {int(qty.sum())} / 处理 {int(dqty.sum())}）"
-           f"　约 {pages} 页（每页 {per} 枚）"
-           + (f"　另有 {skip} 款不打印" if skip else ""))
+st.write(f"**{kinds} 款 · {total} 枚**（正价 {int(qty.sum())} / 处理 {int(dqty.sum())}）"
+         f"　约 {pages} 页"
+         + (f"　另有 {skip} 款不打印" if skip else ""))
 amount = sum(int(r["正价枚数"] or 0) * float(r["售价"])
              + int(r["处理枚数"] or 0) * float(r["处理价"])
              for _, r in edited.iterrows())
-st.caption(f"本批标签面值合计 ¥{amount:,.2f}（按工作单两档价，非档案价）")
+st.write(f"标签面值合计 ¥{amount:,.2f}")
 
 if st.button("生成标签", type="primary", disabled=total == 0):
     plan = {r["_id"]: int(r["正价枚数"] or 0) + int(r["处理枚数"] or 0)

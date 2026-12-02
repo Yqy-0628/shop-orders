@@ -29,7 +29,7 @@ cart = {k: v for k, v in cart.items() if k in names}
 st.session_state["pos_cart"] = cart
 deal = st.session_state.setdefault("pos_deal", {})
 
-st.caption(f"{day}　时刻自动取当前 {now_hm()}（北京时间）　单价取商品档案，改价到设置页")
+st.caption(f"{day}　{now_hm()}")
 
 # ---------------------------------------------------------------- 扫码
 n = st.session_state.setdefault("scan_n", 0)
@@ -51,7 +51,7 @@ with c1:
         if unknown:
             st.error("未识别：" + "、".join(unknown))
         if not codes:
-            st.info("先在框里输一个条码，比如 SH203")
+            pass
         elif len(codes) > len(unknown):
             st.session_state["scan_n"] = n + 1
             st.rerun()
@@ -173,20 +173,18 @@ with st.form("soldout"):
         go = st.form_submit_button("登记售罄（记录当前时刻）", width="stretch")
 sku_id = pick.split()[0]
 cur = stock.get(sku_id, {})
-st.caption(f"账面结存 {cur.get('left', 0)} 件；当前 {now_hm()}，"
-           "登记后自该时刻起停止销售，剩余转入日终盘点。")
+st.caption(f"账面结存 {cur.get('left', 0)} 件")
 if go:
     api.record_soldout(sku_id)
     st.success(f"{names[sku_id]['name']} 记为 {now_hm()} 售罄")
 
-st.markdown("**询价**　顾客有购买意愿但无货，单独登记，不计入销量")
+st.markdown("**询价登记**")
 inq = api.inquiry_of(sku_id)
 c1, c2, c3 = st.columns([3, 1, 1])
-c1.caption(f"今日登记询价：**{inq} 件**")
+c1.caption(f"今日登记询价：{inq} 件")
 if c2.button("＋1 件", key=f"inq_add_{sku_id}", width="stretch"):
     api.record_inquiry(sku_id, 1)
     st.rerun()
 if c3.button("－1 件", key=f"inq_del_{sku_id}", width="stretch", disabled=inq <= 0):
     api.record_inquiry(sku_id, -1)
     st.rerun()
-st.caption("询价记录不进入销售流水、不调整库存，仅用于补全需求预测。")

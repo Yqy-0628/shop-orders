@@ -12,10 +12,17 @@ from PIL import Image, ImageDraw, ImageFont
 from barcode import Code128
 from barcode.writer import ImageWriter
 
-FONT_PATH = Path(r"C:\Windows\Fonts\simhei.ttf")
-FONT_FALLBACK = Path(r"C:\Windows\Fonts\msyh.ttc")
-
-FONT_OK = FONT_PATH.exists() or FONT_FALLBACK.exists()
+ROOT = Path(__file__).resolve().parent.parent
+_FONT_CANDIDATES = [
+    ROOT / "assets" / "fonts" / "shop-sans.ttf",       # 随仓库分发，云端可用
+    Path(r"C:\Windows\Fonts\simhei.ttf"),
+    Path(r"C:\Windows\Fonts\msyh.ttc"),
+    Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
+    Path("/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc"),
+    Path("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"),
+]
+FONT_PATH = next((p for p in _FONT_CANDIDATES if p.exists()), None)
+FONT_OK = FONT_PATH is not None
 
 # 纸张预设：page 是成品幅面（毫米），cols/rows 是一页几枚，cell 是单枚尺寸。
 PAPERS = {
@@ -43,9 +50,8 @@ def per_page(name: str | None = None) -> int:
 
 
 def _font(size_px):
-    path = FONT_PATH if FONT_PATH.exists() else FONT_FALLBACK
     try:
-        return ImageFont.truetype(str(path), size_px)
+        return ImageFont.truetype(str(FONT_PATH), size_px)
     except Exception:
         return ImageFont.load_default()
 
