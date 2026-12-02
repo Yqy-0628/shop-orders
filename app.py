@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""入口：登录后直接进「今日」。"""
+"""入口：登录后直接进「订货决策」。"""
 import sys
 from pathlib import Path
 
