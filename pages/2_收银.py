@@ -28,17 +28,17 @@ cart = st.session_state.setdefault("pos_cart", {})
 cart = {k: v for k, v in cart.items() if k in names}
 st.session_state["pos_cart"] = cart
 deal = st.session_state.setdefault("pos_deal", {})
-n = st.session_state.setdefault("scan_n", 0)
 
 st.caption(f"{day}　时刻自动取当前 {now_hm()}（北京时间）　单价取商品档案，改价到设置页")
 
 # ---------------------------------------------------------------- 扫码
-raw = st.text_area("扫码区", height=100, key=f"scan_box_{n}",
-                   placeholder="扫码枪连扫，一行一个码；手动输入后用回车换行",
+n = st.session_state.setdefault("scan_n", 0)
+raw = st.text_area("扫码", height=88, key=f"scan_{n}",
+                   placeholder="扫码枪扫一下（一行一个码），或手输条码；按「加入本单」进单",
                    label_visibility="collapsed")
-c1, c2, c3, c4 = st.columns([1, 1, 1, 2.4])
+c1, c2, c3 = st.columns([1, 1, 2.6])
 with c1:
-    if st.button("加入本单", type="primary", width="stretch"):
+    if st.button("加入本单", type="primary", width="stretch", disabled=not raw.strip()):
         codes = [ln.strip().upper() for ln in raw.splitlines() if ln.strip()]
         unknown = []
         for code in codes:
@@ -54,17 +54,6 @@ with c1:
             st.session_state["scan_n"] = n + 1
             st.rerun()
 with c2:
-    if st.button("挂单", width="stretch", disabled=not cart):
-        holds = st.session_state.setdefault("pos_holds", [])
-        holds.append({"at": now_hm(), "cart": dict(cart), "deal": dict(deal)})
-        st.session_state["pos_holds"] = holds[-8:]
-        for k in list(cart):
-            st.session_state.pop(f"cq_{k}", None)
-            st.session_state.pop(f"cd_{k}", None)
-        st.session_state["pos_cart"] = {}
-        st.session_state["pos_deal"] = {}
-        st.rerun()
-with c3:
     if st.button("清空本单", width="stretch", disabled=not cart):
         for k in list(cart):
             st.session_state.pop(f"cq_{k}", None)
@@ -72,28 +61,11 @@ with c3:
         st.session_state["pos_cart"] = {}
         st.session_state["pos_deal"] = {}
         st.rerun()
-with c4:
-    st.caption(f"本单 {sum(cart.values())} 件" + ("" if cart else "　未结账"))
-st.caption("加入本单＝把扫到的码放进这一单待结账；挂单＝顾客还没付、先把这单存着，回头能取回；"
-           "清空本单＝这一单整个不要了；表格里的「移出」＝只拿掉某一款。"
-           "结完账发现扫错了，用小票旁的「作废这一单」把刚写的销售删掉。")
-
-holds = st.session_state.get("pos_holds") or []
-if holds:
-    with st.expander(f"挂起的单（{len(holds)} 张）"):
-        pick_hold = st.selectbox("取哪一张",
-                                 [f"{h['at']}　{sum(h['cart'].values())} 件" for h in holds])
-        h1, h2 = st.columns([1, 3])
-        if h1.button("取回", width="stretch"):
-            h = holds[[f"{x['at']}　{sum(x['cart'].values())} 件" for x in holds].index(pick_hold)]
-            st.session_state["pos_cart"] = dict(h["cart"])
-            st.session_state["pos_deal"] = dict(h["deal"])
-            st.session_state["pos_holds"] = [x for x in holds if x is not h]
-            st.rerun()
-        if h2.button("丢弃这张", width="stretch"):
-            st.session_state["pos_holds"] = [x for x in holds
-                                            if f"{x['at']}　{sum(x['cart'].values())} 件" != pick_hold]
-            st.rerun()
+with c3:
+    st.caption(f"本单 {sum(cart.values())} 件"
+               + ("　未结账，结完自动清空" if cart else "　扫了码就加进这一单"))
+st.caption("同一单里所有商品一起结账；只要一款不想要，在下面表格行尾点「移出」；"
+           "整单不要点「清空本单」。结完账发现扫错了，用小票旁的「作废这一单」。")
 
 # ---------------------------------------------------------------- 本单明细
 hour_opt = list(range(OPEN_H, CLOSE_H))
